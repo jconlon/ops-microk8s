@@ -458,7 +458,7 @@ just loki-journal-check mullet "kubelet\|DiskPressure" 6h</pre>
   </div>
   <div class="scenario-body">
     <p>Run the chainsaw test first, then check Promtail drop metrics.</p>
-<pre>just test-loki                                    # loki-healthy + promtail-drop-rate-low
+<pre>just test-suite loki                              # loki-healthy + promtail-drop-rate-low
 kubectl get pods -n loki -l app.kubernetes.io/name=promtail -o wide  # pod per node?
 # Check Prometheus for permanent drops:
 # rate(promtail_dropped_entries_total{reason="ingester_error"}[1h]) * 3600</pre>
@@ -488,14 +488,14 @@ logcli --addr=http://192.168.0.220 \
   </div>
   <div class="scenario-body">
 <pre>just loki-node-logs              # content search: all 8 nodes, last 15 min
-just test-loki                   # full chainsaw suite: syslog + drops + Loki health</pre>
+just test-suite loki                   # full chainsaw suite: syslog + drops + Loki health</pre>
   </div>
 </div>
 
 <!-- ── Chainsaw Tests ─────────────────────────────────────────────────── -->
 <h2 id="chainsaw">Chainsaw Health Tests</h2>
 
-<p>Run the full Loki suite with <code>just test-loki</code> or include it in the cluster-wide <code>just test</code>.</p>
+<p>Run the full Loki suite with <code>just test-suite loki</code> or include it in the cluster-wide <code>just test</code>.</p>
 
 <table>
   <thead><tr><th>Step</th><th>What it checks</th><th>Fails when</th></tr></thead>

@@ -364,7 +364,7 @@ just vllm-status
 kubectl get pods -n vllm -o wide
 
 # Run vLLM chainsaw tests (ArgoCD health, pod, /health, /v1/models, chat completion)
-just test-vllm
+just test-suite vllm
 
 # GPU allocation on whale
 just gpu-status</pre>

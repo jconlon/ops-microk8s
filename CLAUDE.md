@@ -411,7 +411,7 @@ _Project-specific instructions and facts—use only within this repository:_
 - All argocd commands use the `ops argocd` wrapper: e.g. `ops argocd list-app`
 - **For checking cluster state, prefer `just` recipes and chainsaw tests over raw kubectl:**
   - `just test` — run all e2e health checks (nodes, ceph, gpu, postgresql, argocd, kafka, apicurio, etc.)
-  - `just test-suite <suite>` — run a single suite (one per directory under `tests/`): `apicurio`, `argo-events`, `argo-workflows`, `argocd`, `cert-manager`, `cluster`, `freshrss`, `gpu`, `harbor`, `jellyfin`, `kafka`, `kafka-connect`, `kgateway`, `loki`, `postgresql`, `storage`, `vllm`
+  - `just test-suite <suite>` — run a single suite (one per directory under `tests/`): `apicurio`, `argo-events`, `argo-workflows`, `argocd`, `cert-manager`, `cluster`, `freshrss`, `gpu`, `harbor`, `jellyfin`, `kafka`, `kafka-connect`, `kgateway`, `loki`, `postgresql`, `storage`, `vllm` (`tests/e2e-build/` is not a suite: it holds the Dockerfile and manifest that `just test-build-e2e` builds and deploys)
   - `just node-status` — node uptime + reboot-required
   - `just ceph-status` — Ceph cluster health
   - `just pg-status` — CloudNativePG cluster status

@@ -11,7 +11,7 @@ default:
 test:
     chainsaw test tests/
 
-# Run a specific test suite (one per directory under tests/, e.g. cluster, kafka, kgateway)
+# Run one chainsaw suite (a directory under tests/, e.g. cluster, kafka, kgateway, loki)
 test-suite suite:
     chainsaw test tests/{{suite}}
 
@@ -81,10 +81,6 @@ gpu-pods:
 argo-status:
     kubectl get pods -n argo-workflows -o wide
 
-# Run Argo Workflows chainsaw tests
-test-argo-workflows:
-    chainsaw test tests/argo-workflows
-
 # End-to-end CI pipeline validation: Kaniko build -> Harbor checks -> PR check -> cleanup
 # (3–10 min; run after CI pipeline changes). Steps and prerequisites: `ops ci build-e2e --help`
 test-build-e2e:
@@ -96,19 +92,11 @@ test-build-e2e:
 argo-events-status:
     ops ci events-status
 
-# Run Argo Events chainsaw tests
-test-argo-events:
-    chainsaw test tests/argo-events
-
 # ── Harbor ────────────────────────────────────────────────────────────────────
 
 # Show Harbor pod status
 harbor-status:
     kubectl get pods -n harbor -o wide
-
-# Run Harbor chainsaw tests
-test-harbor:
-    chainsaw test tests/harbor
 
 # ── vLLM ──────────────────────────────────────────────────────────────────────
 
@@ -116,29 +104,17 @@ test-harbor:
 vllm-status:
     kubectl get pods -n vllm -o wide
 
-# Run vLLM chainsaw tests
-test-vllm:
-    chainsaw test tests/vllm
-
 # ── Jellyfin ──────────────────────────────────────────────────────────────────
 
 # Show Jellyfin pod status and node placement
 jellyfin-status:
     kubectl get pods -n jellyfin -o wide
 
-# Run Jellyfin chainsaw tests
-test-jellyfin:
-    chainsaw test tests/jellyfin
-
 # ── Loki ──────────────────────────────────────────────────────────────────────
 
 # Show Loki + Promtail pod status
 loki-status:
     kubectl get pods -n loki -o wide
-
-# Run Loki chainsaw tests
-test-loki:
-    chainsaw test tests/loki
 
 # Query syslog events for a node (default: puffer, last 24h)
 loki-node-events node="puffer" since="24h":
@@ -209,14 +185,6 @@ object-storage-docs:
 # Open the music library monitoring reference in a browser
 music-docs:
     xdg-open docs/music-library-monitoring.html
-
-# Run FreshRSS chainsaw tests
-test-freshrss:
-    chainsaw test tests/freshrss
-
-# Run Kafka Connect chainsaw tests
-test-kafka-connect:
-    chainsaw test tests/kafka-connect
 
 # Open the PostgreSQL databases reference in a browser
 postgresql-docs:

@@ -146,7 +146,7 @@ kubectl apply -f argoCD-apps/argocd-self-managed.yaml
 devbox shell  # Provides argocd, k9s, python, uv, and all cluster tools
 
 # Login to ArgoCD server
-devbox run -- argocd-login
+just argocd-login
 
 # Monitor cluster with k9s
 k9s
@@ -303,7 +303,7 @@ docker login registry.verticon.com -u 'robot$ci-user' -p <robot-token>
 just harbor-status
 
 # Run Harbor chainsaw health tests
-just test-harbor
+just test-suite harbor
 ```
 
 ### ArgoCD app
@@ -506,7 +506,7 @@ print(response.choices[0].message.content)
 just vllm-status
 
 # Run vLLM chainsaw tests (ArgoCD health, pod, /health, /v1/models, chat)
-just test-vllm
+just test-suite vllm
 ```
 
 ### ArgoCD app

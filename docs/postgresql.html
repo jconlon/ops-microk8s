@@ -254,7 +254,7 @@
       <strong>Fan-out note:</strong> The view uses a <code>LEFT JOIN</code> on tags.
       If an entry has multiple tags it will appear more than once — one row per tag.
       Currently all entries have at most one tag (29 tag assignments across 11 k+ entries),
-      so the view is effectively 1-to-1 with the entry table. Run <code>just test-freshrss</code>
+      so the view is effectively 1-to-1 with the entry table. Run <code>just test-suite freshrss</code>
       to assert this invariant holds.
     </div>
 <pre>SELECT e.*, f.name AS feed_name, f.url AS feed_url, ...,
@@ -267,7 +267,7 @@ FROM freshrss_admin_entry e
   LEFT JOIN freshrss_admin_tag  t  ON t.id = et.id_tag;</pre>
     <p style="font-size:0.84rem; color:var(--muted);">
       Chainsaw coverage: <code>tests/freshrss/chainsaw-test.yaml</code> — run with
-      <code>just test-freshrss</code>. Checks: view has rows, no orphaned feed/category joins,
+      <code>just test-suite freshrss</code>. Checks: view has rows, no orphaned feed/category joins,
       row count ≥ raw entry count, no unexpected fan-out, required columns non-null.
     </p>
 
