@@ -2,9 +2,11 @@
 
 source scripts/alertmanager.nu
 source scripts/argocd.nu
+source scripts/backup.nu
 source scripts/ci.nu
 source scripts/cluster.nu
 source scripts/freshrss.nu
+source scripts/github.nu
 source scripts/kafka.nu
 source scripts/loki.nu
 # ops — operational commands for the ops-microk8s cluster.

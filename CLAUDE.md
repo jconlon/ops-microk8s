@@ -249,13 +249,23 @@ ops-microk8s/
 ├── README.md                     # Detailed setup documentation
 ├── CLAUDE.md                     # Claude Code instructions and guidance
 ├── devbox.json                   # Development environment (argocd, k9s, python, uv)
+├── justfile                      # Task runner — `just --list`
+├── ops                           # Nushell wrapper: sources scripts/*.nu → `ops <group> <cmd>`
 ├── scripts/                      # See scripts/README.md for full details
 │   ├── README.md                 # Scripts index and usage guide
-│   ├── argocd.nu                 # ArgoCD management commands (nushell)
-│   ├── freshrss.nu               # FreshRSS DB access via psql (nushell)
+│   ├── alertmanager.nu           # `ops alertmanager` — desktop alert notifications
+│   ├── argocd.nu                 # `ops argocd` — ArgoCD login, repos, apps
+│   ├── backup.nu                 # `ops backup` — restic timer + snapshot status
+│   ├── ci.nu                     # `ops ci` — CI e2e check, Argo Events status
+│   ├── cluster.nu                # `ops cluster` — node status/uptime, unhealthy pods
+│   ├── freshrss.nu               # `ops freshrss` — FreshRSS DB access + link publishing
+│   ├── github.nu                 # `ops github` — view issues in this repo
+│   ├── kafka.nu                  # `ops kafka` — Apicurio schema queries
+│   ├── loki.nu                   # `ops loki` — syslog/journal/iDRAC queries
+│   ├── decode_atom_entries.py    # Avro decoder used by `ops freshrss update-review`
 │   ├── sync-music-to-ceph.sh     # Sync ~/Music to Ceph RGW
 │   ├── sync-pictures-to-ceph.sh  # Sync ~/Pictures to Ceph RGW
-│   ├── systemd/                  # Systemd units for sync jobs
+│   ├── systemd/                  # Systemd units for sync jobs + alertmanager-notify
 │   └── restic/                   # Restic backup scripts and systemd units
 ├── teller/                       # Teller configs for cluster K8s secret management
 │   ├── .teller-freshrss.yml      # FreshRSS secrets (Google Secret Manager → K8s)

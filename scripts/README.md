@@ -8,9 +8,11 @@ Operational scripts for the MicroK8s cluster. NuShell scripts are invoked via th
 scripts/
 ├── alertmanager.nu              # Alertmanager polling + notify-send desktop alerts (nushell)
 ├── argocd.nu                    # ArgoCD management commands (nushell)
-├── ci.nu                        # CI pipeline end-to-end check (nushell)
+├── backup.nu                    # Restic backup timer + snapshot status (nushell)
+├── ci.nu                        # CI pipeline end-to-end check + Argo Events status (nushell)
 ├── cluster.nu                   # Cluster health/status commands (nushell)
 ├── freshrss.nu                  # FreshRSS database access (nushell)
+├── github.nu                    # GitHub issue viewer for this repo (nushell)
 ├── kafka.nu                     # Schema registry queries via Apicurio ccompat API (nushell)
 ├── loki.nu                      # Loki syslog/journal queries (nushell)
 ├── decode_atom_entries.py       # Avro decoder for the Ceph atom-entries bucket, used by freshrss.nu update-review
@@ -147,12 +149,39 @@ ops cluster puffer-powerkey    # just puffer-powerkey-status
 | Command | Description |
 |---|---|
 | `ops ci build-e2e` | End-to-end CI check: Kaniko build via `image-build-push`, Harbor image + cache checks, PR check, then cleanup (`--timeout 15min`). Takes 3–10 min; run after CI pipeline changes. `ops ci build-e2e --help` lists the steps and prerequisites |
+| `ops ci events-status` | Argo Events pods, EventBus/EventSource/Sensor resources and service IPs |
 
 ```bash
-ops ci build-e2e   # just test-build-e2e
+ops ci build-e2e        # just test-build-e2e
+ops ci events-status    # just argo-events-status
 ```
 
 Cleanup (delete the Workflow, close the test PR, delete the `image-update/<tag>` branch) runs whether the check passes or fails, but not on Ctrl+C — clean up by hand if you interrupt it.
+
+---
+
+### backup.nu
+
+| Command | Description |
+|---|---|
+| `ops backup status` | restic-backup timer/service state from systemd (last/next trigger, last result, exit status) plus the latest snapshots from the Ceph repo (`--latest 5`). Credentials come from `~/dotfiles/restic/restic/.teller-restic-ceph.yml` via teller |
+
+```bash
+ops backup status              # just backup-status
+ops backup status --latest 10
+```
+
+---
+
+### github.nu
+
+| Command | Description |
+|---|---|
+| `ops github issue <number>` | Render an issue from `jconlon/ops-microk8s` as Markdown: state, title, URL, labels, body, then comments |
+
+```bash
+ops github issue 139           # just issue 139
+```
 
 ---
 

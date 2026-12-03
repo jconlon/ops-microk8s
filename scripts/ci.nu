@@ -1,9 +1,10 @@
 #!/usr/bin/env nu
 
-# CI pipeline commands (Argo Workflows + Harbor)
+# CI pipeline commands (Argo Workflows + Argo Events + Harbor)
 #
 # Usage:
 #   ops ci build-e2e
+#   ops ci events-status
 
 const CI_NS = "argo-workflows"
 const CI_GH_REPO = "jconlon/ops-microk8s"
@@ -18,6 +19,23 @@ def harbor-auth [] {
     | get ".dockerconfigjson"
     | decode base64 | decode | from json
     | get auths | get "registry.verticon.com" | get auth
+}
+
+# Show Argo Events pods, EventBus/EventSource/Sensor resources and services
+#
+# Usage:
+#   ops ci events-status
+#
+def "main ci events-status" [] {
+    let ns = "argo-events"
+    print "=== Pods ==="
+    ^kubectl get pods -n $ns -o wide
+    print ""
+    print "=== EventBus / EventSource / Sensor ==="
+    ^kubectl get eventbus,eventsource,sensor -n $ns
+    print ""
+    print "=== Service IPs ==="
+    ^kubectl get svc -n $ns
 }
 
 # Poll a Workflow's phase every 15s until it succeeds, fails or times out

@@ -94,15 +94,7 @@ test-build-e2e:
 
 # Show Argo Events pod and resource status
 argo-events-status:
-    #!/usr/bin/env bash
-    echo "=== Pods ==="
-    kubectl get pods -n argo-events -o wide
-    echo ""
-    echo "=== EventBus / EventSource / Sensor ==="
-    kubectl get eventbus,eventsource,sensor -n argo-events
-    echo ""
-    echo "=== Service IPs ==="
-    kubectl get svc -n argo-events
+    ops ci events-status
 
 # Run Argo Events chainsaw tests
 test-argo-events:
@@ -254,14 +246,7 @@ vllm-docs:
 
 # Show restic backup timer status and latest snapshots
 backup-status:
-    #!/usr/bin/env bash
-    echo "=== Restic backup timer ==="
-    systemctl status restic-backup.timer restic-backup.service --no-pager 2>&1 | \
-      grep -E "Active:|Trigger:|Finished|status="
-    echo ""
-    echo "=== Latest snapshots ==="
-    teller run --config ~/dotfiles/restic/restic/.teller-restic-ceph.yml -- \
-      restic snapshots --latest 5 2>&1 | grep -v "^-\*-"
+    ops backup status
 
 # ── GitHub ───────────────────────────────────────────────────────────────────
 
@@ -271,20 +256,7 @@ issues:
 
 # Show details of a GitHub issue by number
 issue issue:
-    #!/usr/bin/env bash
-    gh issue view {{issue}} --repo jconlon/ops-microk8s \
-      --json number,title,state,labels,body,comments,url \
-      | jq -r '
-        "# [\(.state)] #\(.number) — \(.title)",
-        "URL: \(.url)",
-        (if (.labels | length) > 0 then "Labels: \(.labels | map(.name) | join(", "))" else empty end),
-        "",
-        .body,
-        (if (.comments | length) > 0 then (
-          "\n---",
-          (.comments[] | "\n**\(.author.login)** \(.createdAt[:10])\n\(.body)")
-        ) else empty end)
-      '
+    ops github issue {{issue}}
 
 # Check syslog is flowing from all 8 nodes into Loki (last 15 minutes)
 loki-node-logs:
