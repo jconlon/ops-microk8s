@@ -267,9 +267,20 @@ ops-microk8s/
 │   ├── sync-pictures-to-ceph.sh  # Sync ~/Pictures to Ceph RGW
 │   ├── systemd/                  # Systemd units for sync jobs + alertmanager-notify
 │   └── restic/                   # Restic backup scripts and systemd units
-├── teller/                       # Teller configs for cluster K8s secret management
-│   ├── .teller-freshrss.yml      # FreshRSS secrets (Google Secret Manager → K8s)
-│   └── .teller-postgresql.yml    # PostgreSQL backup S3 credentials
+├── teller/                       # Teller configs: Google Secret Manager → K8s secrets
+│   ├── .teller-apicurio.yml      # Apicurio DB role + operator DB credentials
+│   ├── .teller-argo-workflows.yml # Harbor robot account for Argo Workflows push/pull
+│   ├── .teller-cert-manager.yml  # Cloudflare DNS-01 API token (issue #109)
+│   ├── .teller-freshrss.yml      # FreshRSS DB, role, admin and API secrets
+│   ├── .teller-freshrss-producer.yml # freshrss-producer DB secret (reuses freshrss role)
+│   ├── .teller-github.yml        # GitHub PAT
+│   ├── .teller-harbor.yml        # Harbor DB role, admin password, secret key
+│   ├── .teller-hasura.yml        # Hasura DB role + admin secret
+│   ├── .teller-kafka-connect.yml # Kafka Connect: freshrss DB role + Ceph RGW S3 creds
+│   ├── .teller-pgadmin.yml       # pgAdmin login password
+│   ├── .teller-postgresql.yml    # PostgreSQL backup S3 credentials (Ceph RGW)
+│   ├── .teller-vllm.yml          # Hugging Face token for vLLM model downloads
+│   └── .teller-wallabag.yml      # Wallabag DB password + secret key
 ├── argoCD-apps/                  # ArgoCD application definitions
 │   ├── argocd-self-managed.yaml
 │   ├── monitoring-apps.yaml     # App of Apps for monitoring stack
@@ -416,7 +427,7 @@ _Project-specific instructions and facts—use only within this repository:_
 - The `kubectl cnpg` plugin is available for CloudNativePG management. Example: `kubectl cnpg status production-postgresql -n postgresql-system`
 - For available scripts and usage, read `scripts/README.md` at session start.
 - To connect to the FreshRSS database use: `ops freshrss psql`
-- Cluster teller configs are in `teller/` directory (not in ~/dotfiles). Use `teller/` prefix for all cluster K8s secret operations. Run from ops-microk8s directory. Configs: `.teller-freshrss.yml`, `.teller-postgresql.yml`, `.teller-apicurio.yml`.
+- Cluster teller configs are in `teller/` directory (not in ~/dotfiles). Use `teller/` prefix for all cluster K8s secret operations. Run from ops-microk8s directory. One config per service (`teller/.teller-<service>.yml`); see the File Structure section for the full list.
 - NEVER run `helm repo add` or `helm repo update` locally. Helm charts are managed entirely by ArgoCD using `repoURL` and `chart` fields in ArgoCD Application manifests. There is no need to add repos to the local Helm installation.
 
 ---
