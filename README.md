@@ -146,7 +146,7 @@ kubectl apply -f argoCD-apps/argocd-self-managed.yaml
 devbox shell  # Provides argocd, k9s, python, uv, and all cluster tools
 
 # Login to ArgoCD server
-just argocd-login
+devbox run -- argocd-login
 
 # Monitor cluster with k9s
 k9s

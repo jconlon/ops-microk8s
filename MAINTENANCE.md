@@ -535,7 +535,7 @@ kubectl port-forward -n monitoring svc/grafana 3000:80 &
 
 ```bash
 # Login to ArgoCD
-just argocd-login
+devbox run -- argocd-login
 
 # Check all applications
 devbox run -- argocd app list
