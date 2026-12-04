@@ -129,6 +129,16 @@ See the issue checklist.
   project-templates snippet (`cmp`). Stub-tested with a fake token, exit 0 checked directly on every path.
   - [ ] user (under #143): fix the missing producer/enricher-article manifests in freshrss and the stale post-push
     install steps.
+- [x] **Decision (2026-12-04): freshrss-producer and freshrss-enricher-article are deprecated, not webhook callers.**
+  Both were deprecated on 2026-06-08 (GitHub README commits): producer replaced by the Kafka Connect JDBC source
+  connector, enricher-article replaced by freshrss-streams (freshrss pipeline redesign, jconlon/freshrss#35). Neither is
+  deployed, which is why their manifests are missing from jconlon/freshrss (`argo/manifests/` has only `streams/` and
+  `kafka-connectors/`). The user dropped the #141 hook commits in both repos and removed their installed
+  `.git/hooks/pre-push`; they do not get the authenticated hook and must never trigger CI (a leftover old hook would
+  just get 401 once Release 2 is live). Rows b, c and their part of e above, U3's producer/enricher bullets, D8, and the
+  producer/enricher part of #143 are moot. Callers going forward: freshrss-streams (`master` `192388f`) and repos
+  generated from project-templates `template/java` (`main` `3e2ab4c`, `template/java` `365b33d` + `f9f3556`,
+  `template/spec` `809c5a3`), both via `just push`; those commits are committed and about to be pushed by the user.
 - [ ] documenter
 - [ ] release Phase 1 (commit)
 - [ ] user gate → push → verify

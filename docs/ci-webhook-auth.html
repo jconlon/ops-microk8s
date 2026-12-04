@@ -401,8 +401,8 @@ stat -c %a ~/.config/verticon/argo-events-token</pre>
     </tr>
     <tr>
       <td><a href="https://github.com/jconlon/ops-microk8s/issues/143">#143</a></td>
-      <td>freshrss-producer and freshrss-enricher-article fire the webhook from a native git <strong>pre-push</strong> hook.</td>
-      <td>The hook fires before the push lands, so the build can fail closed with "not reachable from any branch". Their <code>SPEC_MANIFEST</code> paths do not exist in the freshrss spec repo yet, so create-pr fails or does nothing.</td>
+      <td>freshrss-producer and freshrss-enricher-article fired the webhook from a native git <strong>pre-push</strong> hook. <strong>Moot (2026-12-04):</strong> both services are deprecated (producer replaced by the Kafka Connect JDBC source connector, enricher-article by freshrss-streams; jconlon/freshrss#35) and their hooks are removed. The remaining items (stale <code>.git/hooks/post-push</code> install steps in <code>create-project</code>) still apply.</td>
+      <td>None for the two deprecated repos: they are not callers and must never trigger CI. Their missing <code>SPEC_MANIFEST</code> paths in the freshrss spec repo are expected (only <code>streams/</code> and <code>kafka-connectors/</code> exist).</td>
     </tr>
   </tbody>
 </table>
@@ -425,25 +425,25 @@ stat -c %a ~/.config/verticon/argo-events-token</pre>
       <td>project-templates</td>
       <td><code>scripts/hooks/post-push</code> on <code>main</code> and on every <code>template/*</code> branch</td>
       <td>post-push; needs a <code>just push</code> recipe in the generated justfile</td>
-      <td>New repos are cloned from the <code>template/*</code> branches by <code>just create-project</code> in <code>~/git/freshrss/justfile</code>, so they inherit whatever hook those branches carry. Today's template hook sends no <code>commit</code> or <code>service</code>, so the Sensor drops its payloads. <code>create-project</code> also still copies the hook to <code>.git/hooks/post-push</code>, which git never runs (open follow-up).</td>
+      <td>New repos are cloned from the <code>template/*</code> branches by <code>just create-project</code> in <code>~/git/freshrss/justfile</code>, so they inherit whatever hook those branches carry. Until the committed update (see Rollout status) is pushed, the template hook on GitHub sends no <code>commit</code> or <code>service</code>, so the Sensor drops its payloads. Of the generated repos, only those from <code>template/java</code> call the webhook. <code>create-project</code> also still copies the hook to <code>.git/hooks/post-push</code>, which git never runs (open follow-up).</td>
     </tr>
     <tr>
       <td>freshrss-producer</td>
-      <td><code>scripts/hooks/pre-push</code>, copied to <code>.git/hooks/pre-push</code></td>
-      <td>native git pre-push (moves to post-push + <code>just push</code> under #143)</td>
-      <td>Needs the token file. Builds can race the push (see #143).</td>
+      <td>none (old <code>.git/hooks/pre-push</code> removed)</td>
+      <td><span class="badge badge-orange">Deprecated</span> — not a caller, hook removed</td>
+      <td>Nothing. Replaced by the Kafka Connect JDBC source connector (jconlon/freshrss#35); not deployed. It does not get the authenticated hook and must never trigger CI. A leftover old hook would just get 401.</td>
     </tr>
     <tr>
       <td>freshrss-enricher-article</td>
-      <td><code>scripts/hooks/pre-push</code>, copied to <code>.git/hooks/pre-push</code></td>
-      <td>native git pre-push (moves to post-push + <code>just push</code> under #143)</td>
-      <td>Needs the token file. Builds can race the push (see #143).</td>
+      <td>none (old <code>.git/hooks/pre-push</code> removed)</td>
+      <td><span class="badge badge-orange">Deprecated</span> — not a caller, hook removed</td>
+      <td>Nothing. Replaced by freshrss-streams (jconlon/freshrss#35); not deployed. It does not get the authenticated hook and must never trigger CI. A leftover old hook would just get 401.</td>
     </tr>
   </tbody>
 </table>
 
 <div class="callout callout-warn">
-  <strong>Git has no native post-push hook.</strong> Git never runs <code>.git/hooks/post-push</code>. A plain <code>git push</code> does not trigger CI; only <code>just push</code> (or a native pre-push hook, in the two repos above) does.
+  <strong>Git has no native post-push hook.</strong> Git never runs <code>.git/hooks/post-push</code>. A plain <code>git push</code> does not trigger CI; only <code>just push</code> does. The only callers going forward are freshrss-streams and repos generated from the project-templates <code>template/java</code> branch, both via <code>just push</code>.
 </div>
 
 <h3>What every caller needs</h3>
@@ -488,10 +488,10 @@ stat -c %a ~/.config/verticon/argo-events-token</pre>
     <tr><td>Release 2 (<code>4603e1d</code>)</td><td><span class="badge badge-yellow">Committed locally, not pushed</span></td></tr>
     <tr><td>GSM secret (U1)</td><td><span class="badge badge-green">Created</span> (by hand, not with <code>openssl rand -hex 32</code>)</td></tr>
     <tr><td>Workstation token file</td><td><span class="badge badge-green">Created</span> with the client-copy command; <code>cmp</code> against the K8s Secret gives <code>MATCH</code>; mode <code>600</code></td></tr>
-    <tr><td>freshrss-streams hook</td><td><span class="badge badge-yellow">Committed locally (<code>192388f</code>), not pushed</span></td></tr>
-    <tr><td>project-templates hook + <code>just push</code> recipe</td><td><span class="badge badge-orange">Not updated</span> — uncommitted local changes in the repo block it</td></tr>
-    <tr><td>freshrss-producer hook</td><td><span class="badge badge-orange">Not updated</span> — uncommitted local changes in the repo block it</td></tr>
-    <tr><td>freshrss-enricher-article hook</td><td><span class="badge badge-orange">Not updated</span> — uncommitted local changes in the repo block it</td></tr>
+    <tr><td>freshrss-streams hook</td><td><span class="badge badge-yellow">Committed locally (<code>master</code> <code>192388f</code>), not pushed</span></td></tr>
+    <tr><td>project-templates hook + <code>just push</code> recipe</td><td><span class="badge badge-yellow">Committed locally, not pushed</span> — <code>main</code> <code>3e2ab4c</code>, <code>template/java</code> <code>365b33d</code> + <code>f9f3556</code>, <code>template/spec</code> <code>809c5a3</code></td></tr>
+    <tr><td>freshrss-producer hook</td><td><span class="badge badge-orange">Deprecated</span> — not a caller; #141 hook commit dropped and <code>.git/hooks/pre-push</code> removed</td></tr>
+    <tr><td>freshrss-enricher-article hook</td><td><span class="badge badge-orange">Deprecated</span> — not a caller; #141 hook commit dropped and <code>.git/hooks/pre-push</code> removed</td></tr>
   </tbody>
 </table>
 <p>Until Release 2 is pushed, the webhook still accepts unauthenticated requests through kgateway and <code>192.168.0.221</code>. After it is pushed, any hook without a token gets 401.</p>

@@ -22,10 +22,13 @@ push:
 ```
 
 `just` stops at the first failing line, so the hook runs only if `git push`
-succeeded. A plain `git push` does not trigger CI. (freshrss-producer and
-freshrss-enricher-article still install the script as a native **pre-push**
-hook, which fires before the push lands; moving them to a `just push` recipe is
-issue #143.)
+succeeded. A plain `git push` does not trigger CI. The only callers are
+freshrss-streams and repos generated from the project-templates `template/java`
+branch, both via `just push`. (freshrss-producer and freshrss-enricher-article
+are deprecated — replaced by the Kafka Connect JDBC source connector and
+freshrss-streams, jconlon/freshrss#35 — so they are not callers; their old
+native **pre-push** hooks were removed and they must never trigger CI. That
+makes the producer/enricher part of issue #143 moot.)
 
 The hook POSTs a JSON payload to the Argo Events webhook at
 `https://events.verticon.com/push` with an `Authorization: Bearer <token>`
