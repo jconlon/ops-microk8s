@@ -795,7 +795,7 @@ Caddy no longer fronts any cluster service — it's kept running only for mullet
 | Loki           | https://loki.verticon.com          |
 | Harbor (registry) | https://registry.verticon.com   |
 | Argo Workflows | https://workflows.verticon.com     |
-| Argo Events    | https://events.verticon.com/push — git-push webhook (unauthenticated until #141 Release 2); payload: `scripts/hooks/README.md` |
+| Argo Events    | https://events.verticon.com/push — git-push webhook, `Authorization: Bearer <token>` required (401 without; #141); payload, token and hook: `scripts/hooks/README.md` |
 | ArgoCD         | https://argocd.verticon.com        |
 | FreshRSS       | https://freshrss.verticon.com      |
 | Wallabag       | https://wallabag.verticon.com      |

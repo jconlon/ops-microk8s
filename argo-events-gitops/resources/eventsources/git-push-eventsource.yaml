@@ -1,20 +1,48 @@
-# WebhookEventSource — receives HTTP POST payloads from the post-push git hook.
+# WebhookEventSource — receives HTTP POST payloads from the post-push git hook
+# (project-templates/scripts/hooks/post-push; payload: scripts/hooks/README.md).
 # Listens on port 12000 (Argo Events default).
-# Exposed via MetalLB LoadBalancer at 192.168.0.221:12000.
-# Caddy on mullet terminates TLS: events.verticon.com -> 192.168.0.221:12000
 #
-# NOTE: No shared-secret authentication for initial deployment.
-# The events.verticon.com DNS A record points to a LAN IP — not internet-reachable.
-# Add endpoint secret token in a follow-on issue when needed.
+# Exposure: only via kgateway at https://events.verticon.com/push (shared
+# Gateway IP 192.168.0.224, Let's Encrypt cert). The HTTPRoute
+# (kgateway-gitops/resources/httproutes/events-httproute.yaml) targets the
+# controller-created ClusterIP Service git-push-eventsource-svc:12000. The old
+# plain-HTTP MetalLB LoadBalancer (192.168.0.221) was removed in #141 Release 2.
+#
+# Auth (#141 Release 2): bearer token. Every HTTP POST must carry
+# "Authorization: Bearer <token>"; anything else gets 401 here, before it
+# reaches the EventBus/Sensor. This applies to every HTTP path: in-cluster
+# callers (ClusterIP git-push-eventsource-svc or the pod IP) need the token too,
+# because the check runs in this pod, not at the gateway. Gateway-to-pod (and any
+# in-cluster) traffic is plaintext HTTP on the pod network, so the token crosses
+# it in the clear.
+# Not covered: the EventBus is Kafka (topic argo-events-default), and the Strimzi
+# external listener 192.168.0.213:9094 has no TLS, authn or authz, so anyone on
+# the LAN or any pod can produce a forged event that the git-push Sensor acts on
+# without a token (the Sensor allowlist still applies). Tracked in #147
+# (https://github.com/jconlon/ops-microk8s/issues/147); the EventBus stays on Kafka.
+#
+# Token: Secret argo-events/git-push-webhook-token (key token), created
+# out-of-band from Google Secret Manager via teller/.teller-argo-events.yml.
+# The Secret MUST exist before this change is pushed. authSecret is mounted as a
+# non-optional Secret volume and the Deployment rolls out with RollingUpdate
+# (1 replica, maxUnavailable 0): if the Secret is missing, the NEW pod hangs in
+# ContainerCreating and the OLD, UNAUTHENTICATED pod keeps serving. Auth is then
+# silently not enforced; nothing visibly breaks.
+# Rotation: new GSM version -> re-run the teller command. The token is re-read
+# from the mounted volume on every request and kubelet refreshes the volume
+# within ~60-90 s, so no restart is needed; restart only for an immediate switch
+# (kubectl delete pod -n argo-events -l eventsource-name=git-push). There is a
+# single token and no overlap: callers get 401 until their token file is updated.
+#
+# Payload allowlisting is done by the git-push Sensor's data filters (#141).
 apiVersion: argoproj.io/v1alpha1
 kind: EventSource
 metadata:
   name: git-push
   namespace: argo-events
 spec:
-  # EventSource creates a ClusterIP service automatically.
-  # External LoadBalancer exposure is handled by the separate
-  # git-push-eventsource-lb Service in git-push-lb-service.yaml.
+  # The controller creates ClusterIP Service git-push-eventsource-svc from this;
+  # the kgateway HTTPRoute is its only intended client.
   service:
     ports:
       - port: 12000
@@ -24,6 +52,10 @@ spec:
     git-push:
       # Port the EventSource pod listens on internally.
       port: "12000"
-      # Path the hook POSTs to. Keep it simple; no secret in path.
+      # Path the hook POSTs to. No secret in the path; the token goes in the
+      # Authorization header.
       endpoint: /push
       method: POST
+      authSecret:
+        name: git-push-webhook-token
+        key: token

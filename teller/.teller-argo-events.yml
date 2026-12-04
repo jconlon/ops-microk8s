@@ -1,0 +1,41 @@
+# Teller config for Argo Events — bearer token for the git-push webhook (issue #141)
+# Prerequisites: add argo-events-git-push-webhook-token secret to Google Secret Manager
+# (never handled by agents). Generate the value with `openssl rand -hex 32`, so it
+# has no internal CR/LF (the EventSource trims at most one trailing newline, and
+# hooks/tests strip all CR/LF from the token file).
+
+project: ops-microk8s
+
+providers:
+  google_secretmanager:
+    env:
+      GIT_PUSH_WEBHOOK_TOKEN:
+        path: projects/1000827005146/secrets/argo-events-git-push-webhook-token/versions/latest
+
+# Create the K8s secret the git-push EventSource's authSecret references
+# (argo-events/git-push-webhook-token, key token). Run from the ops-microk8s/
+# directory. The Secret MUST exist before the EventSource authSecret change is
+# pushed: authSecret is a non-optional Secret volume and the Deployment uses
+# RollingUpdate (1 replica, maxUnavailable 0), so if the Secret is missing the
+# NEW pod hangs in ContainerCreating and the OLD, UNAUTHENTICATED pod keeps
+# serving. Auth is then silently not enforced; nothing visibly breaks.
+#
+# The token goes to kubectl on stdin (printf is a bash builtin, so it is never in
+# any argv), and --server-side avoids a last-applied-configuration copy:
+#
+# teller run --config teller/.teller-argo-events.yml -- bash -c '
+#   printf %s "$GIT_PUSH_WEBHOOK_TOKEN" | kubectl create secret generic git-push-webhook-token \
+#     --namespace argo-events --from-file=token=/dev/stdin \
+#     --dry-run=client -o yaml | kubectl apply --server-side -f -
+# '
+#
+# Verify (prints only the byte count; expect 64 for `openssl rand -hex 32`):
+#   kubectl get secret git-push-webhook-token -n argo-events -o jsonpath='{.data.token}' | base64 -d | wc -c
+#
+# Rotation: add a new version in GSM and re-run the command above. The
+# EventSource re-reads the token from the mounted volume on every request, and
+# kubelet refreshes the volume within ~60-90 s, so no restart is needed. For an
+# immediate switch, optionally restart the pod:
+#   kubectl delete pod -n argo-events -l eventsource-name=git-push
+# There is a single token and no overlap window: every workstation gets 401 until
+# its token file (~/.config/verticon/argo-events-token, mode 600) is refreshed.

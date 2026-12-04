@@ -1,7 +1,7 @@
 # Argo Events — event-driven automation complement to Argo Workflows
 # Controller watches EventBus, EventSource, and Sensor CRDs.
 # UI: none (purely API/CRD-driven; use `kubectl get eventsource,sensor -n argo-events`)
-# Webhook EventSource at https://events.verticon.com (192.168.0.221:12000)
+# Webhook EventSource at https://events.verticon.com/push (kgateway only; bearer token required, #141)
 
 controller:
   # Match the image tag to Argo Workflows v3.6.0 (Events v1.9.x is compatible)

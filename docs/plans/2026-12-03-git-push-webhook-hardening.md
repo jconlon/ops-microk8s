@@ -76,8 +76,59 @@ See the issue checklist.
     (`| wc -c`) instead of holding the token in a variable.
   - Validated live on alpine/git v2.54.1 with temporary `t141n6-*` CWT copies (since deleted): a SHA on main passes; two
     PR-only SHAs and two nonexistent SHAs fail closed, also in a copy without `GIT_NO_LAZY_FETCH` (config alone holds).
-- [ ] coder: implement Release 2 (authSecret, teller config, remove .221 LB, kgateway 401 test)
-- [ ] reviewer + auditor (Release 2)
+- [x] user: U1 done — GSM secret `projects/1000827005146/secrets/argo-events-git-push-webhook-token` created.
+- [x] coder: implement Release 2 (2026-12-03; uncommitted): `teller/.teller-argo-events.yml` (GSM →
+  `argo-events/git-push-webhook-token`, key `token`); EventSource `authSecret` + rewritten header comment;
+  `git-push-lb-service.yaml` deleted (frees `192.168.0.221`; `argo-events-resources` has `prune: true`, so ArgoCD deletes the
+  live LB); HTTPRoute `events` → `git-push-eventsource-svc:12000` (same namespace, no ReferenceGrant), match tightened to
+  `Exact /push` + `POST`; tests: argo-events posts via `https://events.verticon.com/push` (`--resolve` .224) with the token
+  piped from the Secret into `curl -H @-`, LB step replaced by "no LB / ClusterIP svc" + "authSecret set, token present"
+  steps, new `argo-events-auth-rejects` (no token → 401, wrong token → 401, no Workflow in 30s); kgateway events step expects
+  401. Docs: CLAUDE.md, README.md, scripts/README.md, scripts/hooks/README.md (auth section + D1 hook snippet),
+  docs/index.html, docs/cluster.html, docs/networking.html, argo-events-values.yaml.
+  - Validated: `kubectl apply --dry-run=server` (EventSource, HTTPRoute), `chainsaw lint` (both tests), teller YAML parse,
+    `just --list`; curl `-H @-` header mechanics and the hook snippet tested against a localhost stub with a fake token.
+  - **Not** validated live: authSecret behaviour (Secret `git-push-webhook-token` did not exist yet, U2 pending).
+  - Post-push only: `just test-suite argo-events`, `just test-suite kgateway`, `just test-suite argo-workflows`,
+    `just test-build-e2e`, one real push (U6).
+- [ ] user: U2 (teller → K8s Secret), U3 (external hooks), U4 (workstation token file) — all **before** the push
+- [x] reviewer + auditor (Release 2): no blocking code findings; B1/B2/S2 (fail-open wording), rotation wording,
+  stdin secret creation, S1 (unauthenticated Kafka EventBus, pre-existing) and S4 (https guard) fed into the pass below.
+- [x] coder: Release 2 follow-up pass (2026-12-03; uncommitted): corrected the missing-Secret failure mode to "new pod
+  hangs in ContainerCreating, old unauthenticated pod keeps serving" (EventSource comment, teller file, docs); rotation
+  is restart-optional (token re-read per request, kubelet refresh ~60-90 s, single token so 401 until token files are
+  refreshed); teller command now pipes the token on stdin with `--from-file=token=/dev/stdin` + `apply --server-side`,
+  plus a `wc -c` verify command; HTTP-only scoping of the "only entry point / creates nothing" claims plus the Kafka
+  EventBus caveat (now #147); hook snippet: https-only guard, `--proto =https
+  --connect-timeout 5 --max-time 15`, file-primary token with env override, mode-600 warning, 401 message names the
+  token source. Stub-tested with a fake token (200 / no token / empty / wrong file / wrong env / http refused / 000).
+  - [x] orchestrator: opened #147 (Kafka EventBus authn/authz; the user decided the EventBus stays on Kafka, no NATS).
+- [x] coder: Release 2 final pass (2026-12-03; uncommitted): "tracked in a follow-up issue" replaced with #147 in the
+  EventSource comment, HTTPRoute comment, CLAUDE.md, scripts/README.md, scripts/hooks/README.md and docs/cluster.html;
+  CLAUDE.md says "only external HTTP entry point" (A5); scripts/hooks/README.md and scripts/README.md now say git has
+  no native post-push hook, so the hook runs from a `just push` wrapper (A2; pre-push → post-push is #143);
+  scripts/hooks/README.md carries the full replacement hook: every payload field checked with the Sensor's own regexes
+  (repo, spec-repo-url, commit, image, service, manifest), empty token file skipped, CR/LF stripped from the env token
+  too (A4), mode check accepts any mode with no group/other bits, manual test honours `XDG_CONFIG_HOME`. Hooks for the
+  4 external repos in `.dot-agent-deck/i141-hook-snippets.md` (not applied). Stub-tested with a fake token: 200 valid
+  file/env token; 401 wrong file/env token; skipped with no token, empty file, http://, SSH/foreign/nested origin,
+  bad image, build-only; 000 nothing listening; `bash -n` passes for all.
+  - [ ] user: copy the 4 hooks into their repos; project-templates also needs a `just push` recipe in the generated
+    justfile, or new repos never fire the hook.
+- [x] reviewer + auditor (Release 2 final pass): nothing blocking; non-blocking polish applied below.
+- [x] coder: Release 2 polish (2026-12-04; uncommitted): every hook (README Full hook + the 4 snippets) now
+  `export LC_ALL=C` (under en_US.UTF-8 bash `[a-z]` matched `é`, Go RE2 does not → pre-check could pass values the
+  Sensor drops); `${XDG_CONFIG_HOME:-${HOME:-}/.config}` so an unset HOME can't abort under `set -u`; mode check is
+  `*00)` (last two digits; 600/400/4600 silent, 644 warns); a token empty after stripping CR/LF (file or env) is skipped,
+  never sent as `Bearer `; "only external HTTP entry point" in the HTTPRoute comment, docs/cluster.html and the
+  argo-events chainsaw comment. Snippet notes: new repos clone from `template/*` branches, so the hook + `push` recipe
+  must land on every `template/*` branch plus main; stale `cp … .git/hooks/post-push` steps listed (freshrss
+  create-project, project-templates template branches, freshrss-streams, freshrss-producer); pre-push headers say
+  "native pre-push today, move to scripts/hooks/post-push + `just push` after #143"; SPEC_MANIFEST paths for producer
+  and enricher-article don't exist in freshrss yet (track under #143). README Full hook byte-identical to the
+  project-templates snippet (`cmp`). Stub-tested with a fake token, exit 0 checked directly on every path.
+  - [ ] user (under #143): fix the missing producer/enricher-article manifests in freshrss and the stale post-push
+    install steps.
 - [ ] documenter
 - [ ] release Phase 1 (commit)
 - [ ] user gate → push → verify
@@ -192,17 +243,20 @@ providers:
 # Create the K8s secret the git-push EventSource's authSecret references:
 #
 # teller run --config teller/.teller-argo-events.yml -- bash -c '
-#   kubectl create secret generic git-push-webhook-token \
-#     --namespace argo-events \
-#     --from-literal=token="$GIT_PUSH_WEBHOOK_TOKEN" \
-#     --dry-run=client -o yaml | kubectl apply -f -
+#   printf %s "$GIT_PUSH_WEBHOOK_TOKEN" | kubectl create secret generic git-push-webhook-token \
+#     --namespace argo-events --from-file=token=/dev/stdin \
+#     --dry-run=client -o yaml | kubectl apply --server-side -f -
 # '
-# After rotation: restart the EventSource pod (kubectl delete pod -n argo-events -l eventsource-name=git-push).
+# After rotation: the token is re-read per request and kubelet refreshes the volume within ~60-90 s;
+# restart the EventSource pod (kubectl delete pod -n argo-events -l eventsource-name=git-push) only for
+# an immediate switch.
 ```
 
 - K8s Secret: **`git-push-webhook-token`** in `argo-events`, key **`token`**.
 - EventSource: `authSecret: {name: git-push-webhook-token, key: token}`.
-- **Ordering:** the Secret must exist before the EventSource change syncs, or the EventSource pod fails to start.
+- **Ordering:** the Secret MUST exist before the EventSource change is pushed. authSecret is a non-optional Secret
+  volume and the Deployment uses RollingUpdate (1 replica, maxUnavailable 0): if the Secret is missing, the new pod
+  hangs in ContainerCreating and the old, unauthenticated pod keeps serving, so auth is silently not enforced.
 
 ### 5. Plain-HTTP MetalLB IP 192.168.0.221
 

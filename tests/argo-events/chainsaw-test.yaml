@@ -129,19 +129,47 @@ spec:
               echo "Sensor not ready — Deployed=$DEPLOYED DepsProvided=$DEPS TriggersProvided=$TRIGGERS"
               exit 1
 
-    - name: argo-events-service-has-ip
-      description: git-push-eventsource-lb LoadBalancer service has MetalLB IP 192.168.0.221
+    - name: argo-events-no-plain-http-lb
+      description: Only the ClusterIP Service fronts the EventSource (192.168.0.221 LB removed, #141)
       try:
         - script:
             content: |
-              # The LoadBalancer service is named git-push-eventsource-lb (separate from
-              # the ClusterIP service created by the EventSource controller).
-              IP=$(kubectl get svc git-push-eventsource-lb -n argo-events \
-                -o jsonpath='{.status.loadBalancer.ingress[0].ip}' 2>/dev/null)
-              [ "$IP" = "192.168.0.221" ] || { echo "Expected 192.168.0.221, got: $IP"; exit 1; }
-              echo "MetalLB IP confirmed: $IP"
+              # The plain-HTTP MetalLB LoadBalancer (git-push-eventsource-lb,
+              # 192.168.0.221) was removed in #141 Release 2. The only external HTTP entry point
+              # is https://events.verticon.com via kgateway, whose HTTPRoute targets
+              # the controller-created ClusterIP Service git-push-eventsource-svc.
+              if kubectl get svc git-push-eventsource-lb -n argo-events -o name >/dev/null 2>&1; then
+                echo "FAIL: git-push-eventsource-lb still exists (plain-HTTP bypass of kgateway/TLS)"
+                exit 1
+              fi
+              TYPE=$(kubectl get svc git-push-eventsource-svc -n argo-events -o jsonpath='{.spec.type}' 2>/dev/null)
+              PORT=$(kubectl get svc git-push-eventsource-svc -n argo-events -o jsonpath='{.spec.ports[0].port}' 2>/dev/null)
+              [ "$TYPE" = "ClusterIP" ] && [ "$PORT" = "12000" ] || \
+                { echo "Expected git-push-eventsource-svc ClusterIP:12000, got: type=$TYPE port=$PORT"; exit 1; }
+              echo "No LB; git-push-eventsource-svc is ClusterIP:12000"
 
-    # The next steps POST synthetic payloads to the webhook. The git-push
+    - name: argo-events-webhook-token-present
+      description: EventSource authSecret is set and its Secret holds a non-empty token
+      try:
+        - script:
+            content: |
+              NAME=$(kubectl get eventsource git-push -n argo-events \
+                -o jsonpath='{.spec.webhook.git-push.authSecret.name}' 2>/dev/null)
+              KEY=$(kubectl get eventsource git-push -n argo-events \
+                -o jsonpath='{.spec.webhook.git-push.authSecret.key}' 2>/dev/null)
+              [ "$NAME" = "git-push-webhook-token" ] && [ "$KEY" = "token" ] || \
+                { echo "EventSource authSecret not set as expected: name=$NAME key=$KEY"; exit 1; }
+              # Count bytes only; the token value is never held or printed.
+              LEN=$(kubectl get secret git-push-webhook-token -n argo-events \
+                -o jsonpath='{.data.token}' 2>/dev/null | base64 -d | wc -c)
+              [ "$LEN" -ge 16 ] || { echo "Secret argo-events/git-push-webhook-token missing or token too short (${LEN} bytes)"; exit 1; }
+              echo "authSecret set; token present (${LEN} bytes)"
+
+    # The next steps POST synthetic payloads to the webhook at
+    # https://events.verticon.com/push (kgateway, pinned to 192.168.0.224 with
+    # --resolve). Since #141 Release 2 the EventSource requires
+    # "Authorization: Bearer <token>"; see post_auth() for how the token is
+    # passed without exposing it. The git-push
     # sensor turns each payload that passes its allowlist (data filters, issue
     # #141) into a real Workflow from the image-build-push
     # ClusterWorkflowTemplate, named after the payload's "service" field
@@ -161,7 +189,7 @@ spec:
     # polls before deleting because the sensor submits the Workflow a few
     # seconds after the POST. Real git-push builds can never match the prefix.
     - name: argo-events-webhook-reachable
-      description: Webhook endpoint is reachable at the MetalLB IP (POST returns 200)
+      description: Authenticated POST to https://events.verticon.com/push returns 200
       try:
         - script:
             timeout: 30s
@@ -169,15 +197,25 @@ spec:
               - name: NS
                 value: ($namespace)
             content: |
+              # Token handling (#141 Release 2): the token is read from the K8s
+              # Secret and piped straight into curl's header stdin (-H @-). It is
+              # never in argv, never in a shell variable, never printed. Do NOT
+              # add set -x or echo the header. Only the HTTP status is printed.
+              post_auth() {
+                kubectl get secret git-push-webhook-token -n argo-events \
+                  -o jsonpath='{.data.token}' 2>/dev/null | base64 -d | tr -d '\r\n' \
+                  | { printf 'Authorization: Bearer '; cat; printf '\n'; } \
+                  | curl -sS -o /dev/null -w '%{http_code}' \
+                      --resolve events.verticon.com:443:192.168.0.224 \
+                      -X POST https://events.verticon.com/push -H @- \
+                      -H 'Content-Type: application/json' -d "$1" 2>/dev/null
+              }
               RUN=$(printf '%s' "${NS#chainsaw-}" | cut -c1-20)
               PREFIX="health-check-${RUN}-"
               COMMIT=$(printf '%040x' "$(date +%s)")
-              STATUS=$(curl -sf -o /dev/null -w "%{http_code}" \
-                -X POST http://192.168.0.221:12000/push \
-                -H 'Content-Type: application/json' \
-                -d "{\"repo\":\"https://github.com/jconlon/chainsaw-nonexistent-${RUN}\",\"commit\":\"${COMMIT}\",\"image\":\"registry.verticon.com/library/chainsaw-test:${COMMIT}\",\"service\":\"${PREFIX}\",\"spec-repo-url\":\"\",\"spec-manifest\":\"\"}" 2>/dev/null)
+              STATUS=$(post_auth "{\"repo\":\"https://github.com/jconlon/chainsaw-nonexistent-${RUN}\",\"commit\":\"${COMMIT}\",\"image\":\"registry.verticon.com/library/chainsaw-test:${COMMIT}\",\"service\":\"${PREFIX}\",\"spec-repo-url\":\"\",\"spec-manifest\":\"\"}")
               [ "$STATUS" = "200" ] || { echo "Expected 200, got: $STATUS"; exit 1; }
-              echo "Webhook endpoint returned 200"
+              echo "Webhook endpoint returned 200 (authenticated)"
       finally:
         - script:
             timeout: 60s
@@ -221,16 +259,27 @@ spec:
                 value: ($namespace)
             content: |
               # Use kubectl — the argo CLI is not available in the chainsaw container.
+              # Token handling (#141 Release 2): the token is read from the K8s
+              # Secret and piped straight into curl's header stdin (-H @-). It is
+              # never in argv, never in a shell variable, never printed. Do NOT
+              # add set -x or echo the header. Only the HTTP status is printed.
+              post_auth() {
+                kubectl get secret git-push-webhook-token -n argo-events \
+                  -o jsonpath='{.data.token}' 2>/dev/null | base64 -d | tr -d '\r\n' \
+                  | { printf 'Authorization: Bearer '; cat; printf '\n'; } \
+                  | curl -sS -o /dev/null -w '%{http_code}' \
+                      --resolve events.verticon.com:443:192.168.0.224 \
+                      -X POST https://events.verticon.com/push -H @- \
+                      -H 'Content-Type: application/json' -d "$1" 2>/dev/null
+              }
               RUN=$(printf '%s' "${NS#chainsaw-}" | cut -c1-20)
               PREFIX="git-push-test-${RUN}-"
               COMMIT=$(printf '%040x' "$(date +%s)")
               # The repo is allowlisted (github.com/jconlon) but does not exist, so
               # the clone always fails and no image is ever pushed; the test only
               # checks that a Workflow appears.
-              curl -sS -f -o /dev/null -X POST http://192.168.0.221:12000/push \
-                -H 'Content-Type: application/json' \
-                -d "{\"repo\":\"https://github.com/jconlon/chainsaw-nonexistent-${RUN}\",\"commit\":\"${COMMIT}\",\"image\":\"registry.verticon.com/library/chainsaw-test:${COMMIT}\",\"service\":\"${PREFIX}\",\"spec-repo-url\":\"\",\"spec-manifest\":\"\"}" \
-                || { echo "webhook POST to http://192.168.0.221:12000/push failed (curl exit $?)"; exit 1; }
+              STATUS=$(post_auth "{\"repo\":\"https://github.com/jconlon/chainsaw-nonexistent-${RUN}\",\"commit\":\"${COMMIT}\",\"image\":\"registry.verticon.com/library/chainsaw-test:${COMMIT}\",\"service\":\"${PREFIX}\",\"spec-repo-url\":\"\",\"spec-manifest\":\"\"}")
+              [ "$STATUS" = "200" ] || { echo "authenticated webhook POST to https://events.verticon.com/push: expected 200, got: $STATUS"; exit 1; }
 
               # Poll for this run's workflow (up to 60s): literal prefix + 5-char suffix.
               RE="^workflow\.argoproj\.io/${PREFIX}[a-z0-9]{5}$"
@@ -279,8 +328,8 @@ spec:
               echo "Deleting: $WFS"
               echo "$WFS" | xargs kubectl delete -n argo-workflows --wait=false
 
-    # Negative case (issue #141): payloads that violate the sensor's allowlist
-    # are still accepted by the EventSource (HTTP 200) but must never become a
+    # Negative case (issue #141): authenticated payloads that violate the
+    # sensor's allowlist are still accepted by the EventSource (HTTP 200) but must never become a
     # Workflow. Runs after argo-events-e2e-trigger, which proves the sensor is
     # live and submits within seconds, so a 45s quiet window is meaningful.
     - name: argo-events-allowlist-rejects
@@ -297,10 +346,21 @@ spec:
               COMMIT=$(printf '%040x' "$(date +%s)")
               REPO="https://github.com/jconlon/chainsaw-nonexistent-${RUN}"
               IMAGE="registry.verticon.com/library/chainsaw-test:${COMMIT}"
+              # Token handling (#141 Release 2): the token is read from the K8s
+              # Secret and piped straight into curl's header stdin (-H @-). It is
+              # never in argv, never in a shell variable, never printed. Do NOT
+              # add set -x or echo the header. Only the HTTP status is printed.
+              post_auth() {
+                kubectl get secret git-push-webhook-token -n argo-events \
+                  -o jsonpath='{.data.token}' 2>/dev/null | base64 -d | tr -d '\r\n' \
+                  | { printf 'Authorization: Bearer '; cat; printf '\n'; } \
+                  | curl -sS -o /dev/null -w '%{http_code}' \
+                      --resolve events.verticon.com:443:192.168.0.224 \
+                      -X POST https://events.verticon.com/push -H @- \
+                      -H 'Content-Type: application/json' -d "$1" 2>/dev/null
+              }
               post() {
-                STATUS=$(curl -sS -o /dev/null -w "%{http_code}" \
-                  -X POST http://192.168.0.221:12000/push \
-                  -H 'Content-Type: application/json' -d "$1" 2>/dev/null)
+                STATUS=$(post_auth "$1")
                 [ "$STATUS" = "200" ] || { echo "Expected 200 for $2, got: $STATUS"; exit 1; }
                 echo "POST ($2) returned 200"
               }
@@ -340,6 +400,74 @@ spec:
               # second (late) submission a moment to land before listing.
               RUN=$(printf '%s' "${NS#chainsaw-}" | cut -c1-20)
               PREFIX="allowlist-test-${RUN}-"
+              RE="^workflow\.argoproj\.io/${PREFIX}[a-z0-9]{5}$"
+              list_wfs() {
+                kubectl get workflow -n argo-workflows \
+                  -l events.argoproj.io/sensor=git-push -o name 2>/dev/null \
+                  | grep -E "$RE" || true
+              }
+              [ -n "$(list_wfs)" ] || exit 0
+              sleep 5
+              WFS=$(list_wfs)
+              echo "Deleting leaked: $WFS"
+              echo "$WFS" | xargs kubectl delete -n argo-workflows --wait=false
+
+    # Negative case (#141 Release 2): an otherwise allowlist-passing payload
+    # sent with no token, or with a wrong token, must get 401 from the
+    # EventSource and never reach the Sensor. Runs after
+    # argo-events-e2e-trigger proved the same payload shape (with the real
+    # token) becomes a Workflow within seconds, so a quiet window is meaningful.
+    - name: argo-events-auth-rejects
+      description: POSTs without a token or with a wrong token get 401 and trigger no workflow
+      try:
+        - script:
+            timeout: 90s
+            env:
+              - name: NS
+                value: ($namespace)
+            content: |
+              RUN=$(printf '%s' "${NS#chainsaw-}" | cut -c1-20)
+              PREFIX="auth-test-${RUN}-"
+              COMMIT=$(printf '%040x' "$(date +%s)")
+              PAYLOAD="{\"repo\":\"https://github.com/jconlon/chainsaw-nonexistent-${RUN}\",\"commit\":\"${COMMIT}\",\"image\":\"registry.verticon.com/library/chainsaw-test:${COMMIT}\",\"service\":\"${PREFIX}\",\"spec-repo-url\":\"\",\"spec-manifest\":\"\"}"
+              post_raw() {
+                # $1 = header lines for curl's -H @- (empty = no Authorization header)
+                { [ -z "$1" ] || printf '%s\n' "$1"; } | curl -sS -o /dev/null -w '%{http_code}' \
+                  --resolve events.verticon.com:443:192.168.0.224 \
+                  -X POST https://events.verticon.com/push -H @- \
+                  -H 'Content-Type: application/json' -d "$PAYLOAD" 2>/dev/null
+              }
+              STATUS=$(post_raw "")
+              [ "$STATUS" = "401" ] || { echo "No token: expected 401, got: $STATUS"; exit 1; }
+              echo "POST without token returned 401"
+              # A deliberately wrong, non-secret token.
+              STATUS=$(post_raw "Authorization: Bearer chainsaw-wrong-token-${RUN}")
+              [ "$STATUS" = "401" ] || { echo "Wrong token: expected 401, got: $STATUS"; exit 1; }
+              echo "POST with wrong token returned 401"
+
+              RE="^workflow\.argoproj\.io/${PREFIX}[a-z0-9]{5}$"
+              END=$(( $(date +%s) + 30 ))
+              while [ "$(date +%s)" -lt "$END" ]; do
+                WF=$(kubectl get workflow -n argo-workflows \
+                  -l events.argoproj.io/sensor=git-push -o name 2>/dev/null \
+                  | grep -E "$RE" || true)
+                if [ -n "$WF" ]; then
+                  echo "FAIL: unauthenticated POST created a workflow: $WF"
+                  exit 1
+                fi
+                sleep 3
+              done
+              echo "No workflow with prefix ${PREFIX} within 30s — webhook auth enforced"
+      finally:
+        - script:
+            timeout: 30s
+            env:
+              - name: NS
+                value: ($namespace)
+            content: |
+              # Only matters if auth regressed: delete anything that leaked.
+              RUN=$(printf '%s' "${NS#chainsaw-}" | cut -c1-20)
+              PREFIX="auth-test-${RUN}-"
               RE="^workflow\.argoproj\.io/${PREFIX}[a-z0-9]{5}$"
               list_wfs() {
                 kubectl get workflow -n argo-workflows \

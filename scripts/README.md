@@ -385,6 +385,7 @@ Run all teller commands from the `ops-microk8s` root directory within a devbox s
 | `teller/.teller-argo-workflows.yml` | Argo Workflows Harbor robot account credentials |
 | `teller/.teller-hasura.yml` | Hasura K8s secrets (`hasura-role-password`, `hasura-credentials`) |
 | `teller/.teller-cert-manager.yml` | Cloudflare API token for cert-manager's DNS-01 `ClusterIssuer` (`cloudflare-api-token-secret`) |
+| `teller/.teller-argo-events.yml` | Bearer token for the git-push webhook's `authSecret` (`argo-events/git-push-webhook-token`, key `token`; issue #141) |
 
 > **Note:** Machine-local teller configs (restic, gitlab) remain in `~/dotfiles`. Only cluster K8s secret configs belong here.
 
@@ -621,12 +622,31 @@ teller run --config teller/.teller-argo-workflows.yml -- bash -c '
 
 ### Argo Events — events.verticon.com
 
-The Argo Events WebhookEventSource is exposed at https://events.verticon.com/push, fronted by kgateway (issue #108) rather than a dedicated Caddy proxy entry — see README.md's "Adding a New DNS Name for a Service" for the `Certificate`/`Gateway` listener/`HTTPRoute` pattern (`kgateway-gitops/resources/httproutes/events-httproute.yaml`, backend `git-push-eventsource-lb` in `argo-events`, port 12000).
+The Argo Events WebhookEventSource is exposed at https://events.verticon.com/push, fronted by kgateway (issue #108) rather than a dedicated Caddy proxy entry — see README.md's "Adding a New DNS Name for a Service" for the `Certificate`/`Gateway` listener/`HTTPRoute` pattern (`kgateway-gitops/resources/httproutes/events-httproute.yaml`, `POST /push` only, backend: the controller-created ClusterIP Service `git-push-eventsource-svc` in `argo-events`, port 12000). There is no plain-HTTP LoadBalancer any more: the `192.168.0.221` MetalLB IP was removed in #141 Release 2.
 
 **DNS**: Cloudflare A record: events.verticon.com → 192.168.0.224 (shared kgateway IP, DNS only, not proxied)
 
-**Payload**: the `git-push` Sensor triggers the `image-build-push` ClusterWorkflowTemplate only when all six fields pass its allowlist (issue #141). Any other payload is dropped silently: the webhook still returns HTTP 200. The webhook is still unauthenticated; a bearer token and removal of the plain-HTTP `192.168.0.221` LB are planned (#141 Release 2).
+**Payload**: the `git-push` Sensor triggers the `image-build-push` ClusterWorkflowTemplate only when all six fields pass its allowlist (issue #141). Any other payload is dropped silently: the webhook still returns HTTP 200.
 
-**Test**: use the example under "Testing the hook manually" in `scripts/hooks/README.md`. A minimal payload such as `{"repo":"test","commit":"abc"}` is dropped and creates no Workflow. A valid payload creates a real Workflow.
+**Auth** (#141 Release 2): every HTTP POST needs `Authorization: Bearer <token>`; without a valid token the EventSource returns **401** and nothing reaches the Sensor. This holds for every HTTP path, in-cluster callers included (the check runs in the EventSource pod). It does not cover the EventBus: it is Kafka (topic `argo-events-default`), and the Strimzi external listener `192.168.0.213:9094` has no TLS, authn or authz, so anyone on the LAN or any pod can produce a forged event the Sensor acts on without a token (its allowlist still applies). That is tracked in [#147](https://github.com/jconlon/ops-microk8s/issues/147); the EventBus stays on Kafka. The token lives in GSM (`argo-events-git-push-webhook-token`; generate values with `openssl rand -hex 32` so they have no internal CR/LF) and in the K8s Secret `argo-events/git-push-webhook-token` (key `token`). Callers read it from `~/.config/verticon/argo-events-token` (mode 600); env `ARGO_EVENTS_TOKEN` overrides it for CI or one-offs. They pass the header to curl on stdin (`-H @-`) so it never appears in argv.
 
-**Git hook**: The canonical post-push hook lives in the `project-templates` repo (`scripts/hooks/post-push`); see `scripts/hooks/README.md` for the payload the sensor's allowlist accepts.
+The Secret **must exist before** the EventSource `authSecret` change is pushed. `authSecret` is a non-optional Secret volume and the Deployment uses RollingUpdate (1 replica, maxUnavailable 0): if the Secret is missing, the new pod hangs in ContainerCreating and the old, unauthenticated pod keeps serving. Auth is then silently not enforced; nothing visibly breaks.
+
+```bash
+# Create / refresh the K8s Secret (run from the repo root). The token reaches
+# kubectl on stdin only; --server-side avoids a last-applied-configuration copy.
+teller run --config teller/.teller-argo-events.yml -- bash -c '
+  printf %s "$GIT_PUSH_WEBHOOK_TOKEN" | kubectl create secret generic git-push-webhook-token \
+    --namespace argo-events --from-file=token=/dev/stdin \
+    --dry-run=client -o yaml | kubectl apply --server-side -f -
+'
+
+# Verify: prints only the byte count (64 for a `openssl rand -hex 32` value)
+kubectl get secret git-push-webhook-token -n argo-events -o jsonpath='{.data.token}' | base64 -d | wc -c
+```
+
+**Rotate**: add a new version to the GSM secret and re-run the teller command above. The EventSource re-reads the token from its mounted volume on every request, and kubelet refreshes the volume within ~60-90 s, so no restart is needed; restarting the pod (`kubectl delete pod -n argo-events -l eventsource-name=git-push`) is optional, for an immediate switch. There is a single token and no overlap window: workstations get 401 until their token file is refreshed, so refresh it on every workstation that pushes.
+
+**Test**: use the example under "Testing the hook manually" in `scripts/hooks/README.md`. A POST without the token gets 401. With the token, a minimal payload such as `{"repo":"test","commit":"abc"}` is dropped and creates no Workflow. A valid payload creates a real Workflow.
+
+**Git hook**: The canonical post-push hook lives in the `project-templates` repo (`scripts/hooks/post-push`). Git has no native post-push hook, so it runs only from a `just push` recipe (`git push` then `bash scripts/hooks/post-push`), as in freshrss-streams. See `scripts/hooks/README.md` for the full hook and the payload the sensor's allowlist accepts.
