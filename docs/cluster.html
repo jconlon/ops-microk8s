@@ -112,9 +112,11 @@
   }
   .callout-note { border-color: var(--accent);  background: #141926; }
   .callout-tip  { border-color: var(--green);   background: #151f1a; }
+  .callout-warn   { border-color: var(--yellow); background: #1e1a0f; }
   .callout strong { font-weight: 700; }
   .callout-note strong { color: var(--accent); }
   .callout-tip  strong { color: var(--green); }
+  .callout-warn strong { color: var(--yellow); }
   .grid-3 {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
@@ -446,6 +448,10 @@ kubectl exec -n rook-ceph deploy/rook-ceph-tools -- ceph df  # pool usage</pre>
           → Kaniko build → Harbor registry
             → create-pr step updates image tag in spec repo</pre>
 
+<div class="callout callout-warn">
+  <strong>Webhook allowlist (#141 Release 1).</strong> The Sensor drops any payload unless all six fields match: <code>repo</code> and <code>spec-repo-url</code> under <code>https://github.com/jconlon/</code>, a full 40-hex <code>commit</code>, <code>image</code> under <code>registry.verticon.com/&lt;project&gt;/</code>, and a DNS-label <code>service</code> of at most 41 characters (<code>spec-repo-url</code> and <code>spec-manifest</code> may be empty). Dropped events still return HTTP 200. The webhook is still unauthenticated; a bearer token and removal of the 192.168.0.221 LB are planned for #141 Release 2. Payload reference: <code>scripts/hooks/README.md</code>.
+</div>
+
 <table>
   <thead><tr><th>Component</th><th>Namespace</th><th>Endpoint</th></tr></thead>
   <tbody>
@@ -462,9 +468,12 @@ argo submit -n argo-workflows \
   -p repo-url=https://github.com/jconlon/&lt;repo&gt; \
   -p image=registry.verticon.com/&lt;project&gt;/&lt;name&gt;:&lt;tag&gt; \
   -p context=&lt;subdir&gt;
+  # optional: -p revision=&lt;branch | full 40-hex SHA on a branch&gt;
 
-# ci-tools image (contains git, gh, yq):
+# ci-tools image (contains git, gh, yq), pinned by digest in image-build-push.yaml:
 registry.verticon.com/library/ci-tools:latest</pre>
+
+<p><code>image-build-push</code> validates its parameters and fails closed. Tags, PR refs and fork commits are rejected as <code>revision</code>. The GitHub token reaches git only through an env-only credential helper. Images are pinned by digest (alpine/git v2.54.1, kaniko v1.24.0, ci-tools). The ServiceAccount token is not mounted into user containers; the executor token comes from Secret <code>argo-workflow.service-account-token</code> (delete it to rotate; ArgoCD recreates it). After rebuilding <code>ci-tools</code>, update its digest pin, or <code>create-pr</code> keeps the old image (#145). Follow-ups: #144 (RBAC not enforced), #145 (Harbor robot scope / tag immutability), #142 (kaniko archived).</p>
 
 <!-- ── Monitoring ─────────────────────────────────────────────────── -->
 <h2 id="monitoring">Monitoring &amp; Logging</h2>

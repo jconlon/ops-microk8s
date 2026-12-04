@@ -1,3 +1,29 @@
+# image-build-push — clone a repo, build its image with Kaniko, push to Harbor,
+# and optionally open a PR bumping the image in a spec repo.
+#
+# Callers: the git-push Sensor (argo-events) and direct `argo submit`
+# (CLAUDE.md, scripts/ci.nu). Direct submits bypass the sensor's allowlist, so
+# this template validates every parameter itself (issue #141):
+#   - Parameters reach scripts only through `env`, never as {{...}} inside a
+#     sh -c / bash -c body, and every script quotes them.
+#   - The git-clone init container validates ALL workflow parameters (including
+#     spec-repo-url/spec-manifest) and fails closed before anything is built, so
+#     the create-pr `when:` expression only ever sees validated values.
+#   - create-pr re-validates its own inputs before using them.
+#   - Validation failures print only the parameter name and its length, never
+#     the raw (possibly attacker-controlled) value.
+#   - revision is either a full 40-hex commit SHA, which must be reachable from
+#     a branch of the repo (no PR refs, fork-network or orphan commits), or a
+#     branch name, which is fetched as refs/heads/<name> only (no tags or PR refs).
+#   - automountServiceAccountToken: false + executor.serviceAccountName: the
+#     SA token is mounted only into Argo's own executor (init/wait) containers,
+#     never into git-clone, kaniko or create-pr. RBAC is not enforced on this
+#     cluster, so any pod token is effectively cluster-admin.
+#   - The GitHub PAT stays in env: git gets it from a credential helper set via
+#     GIT_CONFIG_* env vars that expands $GITHUB_TOKEN at call time, so the
+#     token is never in argv, a config file or the script text.
+# Keep the validation regexes in sync with
+# argo-events-gitops/resources/sensors/git-push-sensor.yaml.
 apiVersion: argoproj.io/v1alpha1
 kind: ClusterWorkflowTemplate
 metadata:
@@ -5,11 +31,24 @@ metadata:
 spec:
   entrypoint: main
   serviceAccountName: argo-workflow
+  # Keep the SA token out of user containers; Argo mounts the executor SA's
+  # token only into its own init/wait containers (issue #141). Argo v3.6 reads
+  # that token from the Secret argo-workflow.service-account-token
+  # (argo-workflow-executor-token.yaml in this directory); without it the pod
+  # sticks in FailedMount.
+  automountServiceAccountToken: false
+  executor:
+    serviceAccountName: argo-workflow
+  # Bound every run. Builds so far take well under a minute (longest seen in
+  # Loki's 30-day window: ~40s); this caps pods stuck in FailedMount (token
+  # Secret missing after an SA recreate or bootstrap ordering) or a hung clone.
+  activeDeadlineSeconds: 3600
   imagePullSecrets:
     - name: harbor-credentials
   arguments:
     parameters:
       - name: repo-url
+      # Full 40-hex commit SHA on a branch, or a branch name (default: main).
       - name: revision
         value: main
       - name: image
@@ -38,8 +77,16 @@ spec:
                   value: "{{workflow.parameters.context}}"
                 - name: dockerfile
                   value: "{{workflow.parameters.dockerfile}}"
+                - name: spec-repo-url
+                  value: "{{workflow.parameters.spec-repo-url}}"
+                - name: spec-manifest
+                  value: "{{workflow.parameters.spec-manifest}}"
         - - name: create-pr
             template: create-pr
+            # spec-repo-url was validated by build-and-push's git-clone init
+            # container (anchored allowlist, no quotes or operators possible)
+            # before this expression is evaluated; a bad value fails the
+            # workflow in the first step and this step never runs.
             when: '"{{workflow.parameters.spec-repo-url}}" != ""'
             arguments:
               parameters:
@@ -58,6 +105,8 @@ spec:
           - name: image
           - name: context
           - name: dockerfile
+          - name: spec-repo-url
+          - name: spec-manifest
       volumes:
         - name: workspace
           emptyDir: {}
@@ -69,29 +118,129 @@ spec:
                 path: config.json
       # Kaniko treats all https:// URLs as tar downloads regardless of .git suffix.
       # An init container clones the repo so Kaniko can use a local dir:// context.
+      # It also validates every parameter (fail closed) before the clone, so
+      # Kaniko's args below only ever receive validated values.
       initContainers:
         - name: git-clone
-          image: alpine/git:latest
+          image: alpine/git:v2.54.1@sha256:27279f417b0d0f6267fe22468fb12ecc2dd84783e6b44a6642d1c31f61e174b7
           command:
             - sh
             - -c
             - |
-              git config --global url."https://x-access-token:${GITHUB_TOKEN}@github.com/".insteadOf "https://github.com/"
-              git init /workspace
-              git -C /workspace remote add origin "{{inputs.parameters.repo-url}}"
-              git -C /workspace fetch --depth=1 origin "{{inputs.parameters.revision}}"
-              git -C /workspace checkout FETCH_HEAD
+              set -eu
+              fail() { echo "FAIL  $*" >&2; exit 1; }
+              # check NAME VALUE ERE — whole value must match; newlines rejected
+              # (grep matches line by line). Failure messages print only the
+              # parameter name and length, never the raw value (log hygiene).
+              check() {
+                case "$2" in *"
+              "*) fail "$1 contains a newline (length ${#2})" ;; esac
+                printf '%s\n' "$2" | grep -Eq -- "$3" || fail "$1 not allowed (length ${#2})"
+              }
+              no_dotdot() {
+                case "$2" in *..*) fail "$1 must not contain '..' (length ${#2})" ;; esac
+              }
+              check repo-url      "$REPO_URL"      '^https://github\.com/jconlon/[A-Za-z0-9][A-Za-z0-9._-]*$'
+              check revision      "$REVISION"      '^([0-9a-f]{40}|[A-Za-z0-9][A-Za-z0-9._/-]{0,127})$'
+              no_dotdot revision  "$REVISION"
+              check image         "$IMAGE"         '^registry\.verticon\.com/[a-z0-9]+([._-][a-z0-9]+)*(/[a-z0-9]+([._-][a-z0-9]+)*)*:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$'
+              check context       "$CONTEXT"       '^(\.|[A-Za-z0-9_][A-Za-z0-9._/-]*)$'
+              no_dotdot context   "$CONTEXT"
+              check dockerfile    "$DOCKERFILE"    '^[A-Za-z0-9_][A-Za-z0-9._/-]*$'
+              no_dotdot dockerfile "$DOCKERFILE"
+              check spec-repo-url "$SPEC_REPO_URL" '^(https://github\.com/jconlon/[A-Za-z0-9][A-Za-z0-9._-]*)?$'
+              check spec-manifest "$SPEC_MANIFEST" '^(([A-Za-z0-9_][A-Za-z0-9._-]*/)*[A-Za-z0-9_][A-Za-z0-9._-]*\.ya?ml)?$'
+              no_dotdot spec-manifest "$SPEC_MANIFEST"
+              if [ -n "$SPEC_REPO_URL" ] && [ -z "$SPEC_MANIFEST" ]; then
+                fail "spec-manifest is required when spec-repo-url is set"
+              fi
+              echo ">>> Parameters validated"
+
+              git init -q /workspace
+              git -C /workspace remote add -- origin "$REPO_URL"
+              if printf '%s\n' "$REVISION" | grep -Eq '^[0-9a-f]{40}$'; then
+                # Only build commits reachable from a branch of origin. GitHub
+                # serves any object in the fork network by SHA (PR refs, forks),
+                # and these repos are public. A commits-only partial fetch
+                # (--filter=tree:0: no trees or blobs) of every branch head into
+                # a scratch repo is cheap even for long histories, and keeps
+                # /workspace a plain depth-1 clone. A lazy fetch of a missing
+                # commit from the promisor remote would pull in a PR-only SHA,
+                # so it is disabled twice: the scratch repo stops being a
+                # partial clone (promisor config removed) AND GIT_NO_LAZY_FETCH
+                # is set. Either alone keeps the check closed.
+                git init -q --bare /tmp/reach
+                git -C /tmp/reach remote add -- origin "$REPO_URL"
+                # No detached auto-gc/maintenance: it would still be writing
+                # into /tmp/reach when the rm below runs.
+                git -C /tmp/reach config gc.auto 0
+                git -C /tmp/reach config maintenance.auto false
+                git -C /tmp/reach fetch -q --no-tags --filter=tree:0 -- origin '+refs/heads/*:refs/remotes/origin/*'
+                for key in remote.origin.promisor remote.origin.partialclonefilter extensions.partialclone; do
+                  git -C /tmp/reach config --unset-all "$key" || [ $? -eq 5 ]  # 5 = key not set
+                done
+                RC=0
+                BRANCHES=$(GIT_NO_LAZY_FETCH=1 git -C /tmp/reach for-each-ref \
+                  --contains "$REVISION" --format='%(refname:short)' refs/remotes/origin 2>/tmp/reach.err) || RC=$?
+                # stderr may echo remote data: keep a safe charset, cap length.
+                ERR=$(tr '\n' ' ' </tmp/reach.err | tr -cd 'A-Za-z0-9._/ :-' | cut -c1-200)
+                rm -rf /tmp/reach /tmp/reach.err || true  # scratch only; never decides the result
+                NOT_ON_BRANCH="revision $REVISION is not reachable from any branch of $REPO_URL (PR, fork and unpushed commits are not built)"
+                if [ "$RC" -ne 0 ]; then
+                  case "$ERR" in
+                    # Commit absent from every branch's history (PR-only, fork
+                    # or nonexistent SHA): the normal rejection.
+                    *"no such commit"*|*"malformed object name"*) fail "$NOT_ON_BRANCH" ;;
+                    *) fail "branch reachability check errored (exit $RC): $ERR" ;;
+                  esac
+                fi
+                [ -n "$BRANCHES" ] || fail "$NOT_ON_BRANCH"
+                echo ">>> revision $REVISION is on: $(printf '%s' "$BRANCHES" | tr '\n' ' ' | tr -cd 'A-Za-z0-9._/ -' | cut -c1-200)"
+                git -C /workspace fetch --depth=1 -- origin "$REVISION"
+              else
+                # Branch name: fetch refs/heads/<name> only, never a tag or PR ref.
+                git -C /workspace fetch --depth=1 -- origin "refs/heads/$REVISION"
+              fi
+              git -C /workspace checkout -q --detach FETCH_HEAD
           env:
             - name: GITHUB_TOKEN
               valueFrom:
                 secretKeyRef:
                   name: github-pat
                   key: token
+            # Credential helper via env-only git config (git >= 2.31): the
+            # helper's own shell expands $GITHUB_TOKEN when git calls it, so the
+            # token is never written to ~/.gitconfig or passed in argv.
+            - name: GIT_CONFIG_COUNT
+              value: "1"
+            - name: GIT_CONFIG_KEY_0
+              value: credential.https://github.com.helper
+            - name: GIT_CONFIG_VALUE_0
+              value: '!f() { test "$1" = get || exit 0; echo username=x-access-token; echo "password=$GITHUB_TOKEN"; }; f'
+            # A missing/nonexistent repo fails fast instead of waiting on a prompt.
+            - name: GIT_TERMINAL_PROMPT
+              value: "0"
+            - name: REPO_URL
+              value: "{{inputs.parameters.repo-url}}"
+            - name: REVISION
+              value: "{{inputs.parameters.revision}}"
+            - name: IMAGE
+              value: "{{inputs.parameters.image}}"
+            - name: CONTEXT
+              value: "{{inputs.parameters.context}}"
+            - name: DOCKERFILE
+              value: "{{inputs.parameters.dockerfile}}"
+            - name: SPEC_REPO_URL
+              value: "{{inputs.parameters.spec-repo-url}}"
+            - name: SPEC_MANIFEST
+              value: "{{inputs.parameters.spec-manifest}}"
           volumeMounts:
             - name: workspace
               mountPath: /workspace
       container:
-        image: gcr.io/kaniko-project/executor:latest
+        # Kaniko upstream is archived (last gcr tag v1.24.0); pinned by digest.
+        image: gcr.io/kaniko-project/executor:v1.24.0@sha256:4e7a52dd1f14872430652bb3b027405b8dfd17c4538751c620ac005741ef9698
+        # argv list, no shell — values were validated by the git-clone init container.
         args:
           - --dockerfile={{inputs.parameters.dockerfile}}
           - --context=dir:///workspace
@@ -112,29 +261,58 @@ spec:
           - name: spec-manifest
           - name: image
       container:
-        image: registry.verticon.com/library/ci-tools:latest
+        # Built in-house from images/ci-tools/Dockerfile. Pinned by the digest of
+        # the current :latest; move to an immutable tag when ci-tools is rebuilt.
+        image: registry.verticon.com/library/ci-tools:latest@sha256:2b7a695f04d136f3fe0c5b1627368237a34ba5868d38b77efdf433b1f225e2dc
         env:
+          # gh reads GITHUB_TOKEN from env; git uses the env-only helper below.
           - name: GITHUB_TOKEN
             valueFrom:
               secretKeyRef:
                 name: github-pat
                 key: token
+          - name: GIT_CONFIG_COUNT
+            value: "1"
+          - name: GIT_CONFIG_KEY_0
+            value: credential.https://github.com.helper
+          - name: GIT_CONFIG_VALUE_0
+            value: '!f() { test "$1" = get || exit 0; echo username=x-access-token; echo "password=$GITHUB_TOKEN"; }; f'
+          - name: GIT_TERMINAL_PROMPT
+            value: "0"
+          - name: IMAGE
+            value: "{{inputs.parameters.image}}"
+          - name: SPEC_REPO_URL
+            value: "{{inputs.parameters.spec-repo-url}}"
+          - name: SPEC_MANIFEST
+            value: "{{inputs.parameters.spec-manifest}}"
         command: [bash, -c]
         args:
           - |
             set -euo pipefail
-            IMAGE="{{inputs.parameters.image}}"
-            SPEC_REPO_URL="{{inputs.parameters.spec-repo-url}}"
-            SPEC_MANIFEST="{{inputs.parameters.spec-manifest}}"
+            fail() { echo "FAIL  $*" >&2; exit 1; }
+            # Re-validate (defence in depth); [[ =~ ]] matches the whole string,
+            # so embedded newlines cannot slip through.
+            IMAGE_RE='^registry\.verticon\.com/[a-z0-9]+([._-][a-z0-9]+)*(/[a-z0-9]+([._-][a-z0-9]+)*)*:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$'
+            REPO_RE='^https://github\.com/jconlon/[A-Za-z0-9][A-Za-z0-9._-]*$'
+            MANIFEST_RE='^([A-Za-z0-9_][A-Za-z0-9._-]*/)*[A-Za-z0-9_][A-Za-z0-9._-]*\.ya?ml$'
+            # Print only name + length on failure, never the raw value.
+            [[ "$IMAGE" =~ $IMAGE_RE ]] || fail "image not allowed (length ${#IMAGE})"
+            [[ "$SPEC_REPO_URL" =~ $REPO_RE ]] || fail "spec-repo-url not allowed (length ${#SPEC_REPO_URL})"
+            [[ "$SPEC_MANIFEST" =~ $MANIFEST_RE ]] || fail "spec-manifest not allowed (length ${#SPEC_MANIFEST})"
+            case "$SPEC_MANIFEST" in *..*) fail "spec-manifest must not contain '..'" ;; esac
+
             IMAGE_PREFIX="${IMAGE%:*}"
             TAG="${IMAGE##*:}"
             BRANCH="image-update/${TAG}"
-
-            echo ">>> Configuring git auth via GITHUB_TOKEN..."
-            gh auth setup-git
+            # IMAGE is validated: only [a-z0-9._/-] before the tag, so the only
+            # sed-special character to escape in the pattern is '.'; the
+            # replacement cannot contain '|', '&' or '\'.
+            IMAGE_PREFIX_RE="${IMAGE_PREFIX//./\\.}"
+            SPEC_REPO_SLUG="${SPEC_REPO_URL#https://github.com/}"
+            SPEC_REPO_SLUG="${SPEC_REPO_SLUG%.git}"
 
             echo ">>> Cloning spec repo $SPEC_REPO_URL..."
-            git clone "$SPEC_REPO_URL" /spec-repo
+            git clone -- "$SPEC_REPO_URL" /spec-repo
             cd /spec-repo
 
             git config user.email "argo-workflows@verticon.com"
@@ -144,12 +322,13 @@ spec:
             git checkout -b "$BRANCH"
 
             echo ">>> Updating image in $SPEC_MANIFEST..."
-            sed -i "s|image: ${IMAGE_PREFIX}:.*|image: ${IMAGE}|g" "$SPEC_MANIFEST"
-            grep -q "image: ${IMAGE}" "$SPEC_MANIFEST" \
-              || { echo "FAIL  image not updated in $SPEC_MANIFEST"; exit 1; }
+            [ -f "$SPEC_MANIFEST" ] || fail "$SPEC_MANIFEST not found in $SPEC_REPO_URL"
+            sed -i "s|image: ${IMAGE_PREFIX_RE}:.*|image: ${IMAGE}|g" "$SPEC_MANIFEST"
+            grep -qF -- "image: ${IMAGE}" "$SPEC_MANIFEST" \
+              || fail "image not updated in $SPEC_MANIFEST"
 
             echo ">>> Committing..."
-            git add "$SPEC_MANIFEST"
+            git add -- "$SPEC_MANIFEST"
             git commit -m "chore: update image to ${IMAGE}"
 
             echo ">>> Pushing branch $BRANCH..."
@@ -157,6 +336,7 @@ spec:
 
             echo ">>> Creating PR..."
             gh pr create \
+              --repo "$SPEC_REPO_SLUG" \
               --title "chore: update image to ${IMAGE}" \
               --body "Automated image tag update from Argo Workflows CI build." \
               --head "$BRANCH"

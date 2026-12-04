@@ -597,7 +597,7 @@
       <td><strong>Argo Events Webhook</strong> <span class="ep-tag tag-gitops">Events</span></td>
       <td><code>https://events.verticon.com/push</code><br><span class="ep-ip">192.168.0.221:12000</span></td>
       <td>—</td>
-      <td>HTTP POST endpoint; triggers <code>git-push-build</code> WorkflowTemplate on receipt.</td>
+      <td>HTTP POST endpoint; the <code>git-push</code> Sensor submits the <code>image-build-push</code> ClusterWorkflowTemplate if the payload passes its allowlist (otherwise dropped, still HTTP 200). Unauthenticated until #141 Release 2.</td>
     </tr>
     <tr>
       <td><strong>PostgreSQL (primary)</strong> <span class="ep-tag tag-registry">Database</span></td>

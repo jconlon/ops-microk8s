@@ -1,10 +1,18 @@
 # Sensor — listens to the git-push EventSource and submits an Argo Workflow.
 # Triggers the 'image-build-push' ClusterWorkflowTemplate.
-# Maps all 5 webhook payload fields to ClusterWorkflowTemplate parameters.
+# Maps the 6 webhook payload fields to ClusterWorkflowTemplate parameters
+# (5 parameters + 'service', which becomes the Workflow's generateName).
 #
-# RBAC: The sensor-sa ServiceAccount (created below) needs submit rights on
-# workflows.argoproj.io in argo-workflows. See argo-events-resources-app for
-# the ClusterRole + ClusterRoleBinding.
+# Allowlist (issue #141): the dependency's data filters drop any event whose
+# payload does not match. All six fields must be present and match their
+# anchored regex (filters combine with the default 'and'; a missing field
+# counts as a non-match). A dropped event still returns HTTP 200 to the caller,
+# because the EventSource accepted it — it just never becomes a Workflow.
+# The image-build-push template re-validates every parameter (direct
+# `argo submit` bypasses this sensor).
+#
+# RBAC: the argo-events-sensor-sa ServiceAccount (below) gets only what the
+# argoWorkflow trigger's `argo submit` needs — see the Role/ClusterRole below.
 apiVersion: argoproj.io/v1alpha1
 kind: Sensor
 metadata:
@@ -15,6 +23,41 @@ spec:
     - name: git-push-dep
       eventSourceName: git-push
       eventName: git-push
+      filters:
+        # Go RE2, evaluated with MatchString (unanchored) — every regex must
+        # carry ^...$. Several data filters combine with 'and' (the default).
+        data:
+          - path: body.repo
+            type: string
+            value:
+              - '^https://github\.com/jconlon/[A-Za-z0-9][A-Za-z0-9._-]*$'
+          - path: body.commit
+            type: string
+            value:
+              # Full 40-hex SHA only; the template also requires it to be
+              # reachable from a branch of the repo.
+              - '^[0-9a-f]{40}$'
+          - path: body.image
+            type: string
+            value:
+              # Any registry.verticon.com project (decision D3).
+              - '^registry\.verticon\.com/[a-z0-9]+([._-][a-z0-9]+)*(/[a-z0-9]+([._-][a-z0-9]+)*)*:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$'
+          - path: body.service
+            type: string
+            value:
+              # Becomes metadata.generateName; <= 41 chars keeps the name <= 63.
+              - '^[a-z0-9]([a-z0-9-]{0,40})$'
+          - path: body.spec-repo-url
+            type: string
+            value:
+              # Empty = build-only (no create-pr step).
+              - '^(https://github\.com/jconlon/[A-Za-z0-9][A-Za-z0-9._-]*)?$'
+          - path: body.spec-manifest
+            type: string
+            value:
+              # Relative path to a .yaml/.yml file; no segment may start with '.'
+              # (blocks '..'). Empty = build-only.
+              - '^(([A-Za-z0-9_][A-Za-z0-9._-]*/)*[A-Za-z0-9_][A-Za-z0-9._-]*\.ya?ml)?$'
   triggers:
     - template:
         name: trigger-git-push-build
@@ -85,18 +128,51 @@ metadata:
   name: argo-events-sensor-sa
   namespace: argo-events
 ---
-# ClusterRole: full access to workflows in argo-workflows namespace.
-# The Argo Events Sensor needs create (to submit), get/list/watch (to track status),
-# and update/patch (for retries and workflow finalizer management).
-# Using "*" matches the official Argo Events RBAC example (rbac/sensor-rbac.yaml).
+# Role: what the argoWorkflow trigger needs in argo-workflows (issue #141).
+# The v1.9 trigger shells out to `argo submit` (kube mode) inside the sensor
+# pod: it creates the Workflow (create), reads it back (get/list/watch), and
+# validates the workflowTemplateRef, which may look up namespaced templates.
+# The trigger uses `operation: submit` only, so update/patch/delete are not
+# granted. Previously a "*" ClusterRole on workflows/workflowtemplates/
+# cronworkflows/clusterworkflowtemplates — see git history to roll back.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: argo-events-workflow-submit
+  namespace: argo-workflows
+rules:
+  - apiGroups: ["argoproj.io"]
+    resources: ["workflows"]
+    verbs: ["create", "get", "list", "watch"]
+  - apiGroups: ["argoproj.io"]
+    resources: ["workflowtemplates"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: argo-events-workflow-submit
+  namespace: argo-workflows
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: argo-events-workflow-submit
+subjects:
+  - kind: ServiceAccount
+    name: argo-events-sensor-sa
+    namespace: argo-events
+---
+# ClusterRole: read-only access to ClusterWorkflowTemplates, which are
+# cluster-scoped (a RoleBinding cannot grant them). `argo submit` resolves the
+# workflowTemplateRef (clusterScope: true) to image-build-push.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
   name: argo-events-workflow-submit
 rules:
   - apiGroups: ["argoproj.io"]
-    resources: ["workflows", "workflowtemplates", "cronworkflows", "clusterworkflowtemplates"]
-    verbs: ["*"]
+    resources: ["clusterworkflowtemplates"]
+    verbs: ["get", "list", "watch"]
 ---
 # ClusterRoleBinding: bind the sensor SA to the ClusterRole.
 apiVersion: rbac.authorization.k8s.io/v1

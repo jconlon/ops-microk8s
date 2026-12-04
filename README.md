@@ -364,10 +364,20 @@ argo submit -n argo-workflows \
   -p image=registry.verticon.com/library/myapp:v1.0.0 \
   -p context=.                  `# subdirectory containing Dockerfile` \
   -p dockerfile=Dockerfile      `# path within context` \
-  -p revision=main              `# branch or tag to build`
+  -p revision=main              `# branch name, or full 40-hex SHA on a branch`
 ```
 
 Kaniko uses the `harbor-credentials` secret for Harbor authentication and caches layers to `registry.verticon.com/cache`.
+
+**Hardening (issue #141, Release 1):**
+
+- Every parameter is validated at the top of each step and the step fails closed on a bad value.
+- `revision` must be a branch name or a full 40-hex SHA reachable from a branch of `repo-url`. Tags, PR refs and fork commits are rejected.
+- The GitHub token reaches git only through an env-only credential helper; it is not written to any git config.
+- Images are pinned by digest: `alpine/git` v2.54.1, `kaniko` v1.24.0, `ci-tools:latest@sha256:…`.
+- The ServiceAccount token is not mounted into user containers. The Argo executor gets its token from Secret `argo-workflow.service-account-token` (`argo-workflows-gitops/templates/argo-workflow-executor-token.yaml`). To rotate it, delete the Secret; ArgoCD recreates it.
+- Runs are capped at 1h (`activeDeadlineSeconds: 3600`), so a run stuck in FailedMount (e.g. the executor token Secret is missing) fails instead of hanging. The longest real build so far took about 37s.
+- Known follow-ups: #144 (Kubernetes RBAC is not enforced), #145 (Harbor robot scope / tag immutability), #142 (kaniko is archived upstream).
 
 ### ci-tools image
 
@@ -386,6 +396,8 @@ argo submit -n argo-workflows \
   -p image=registry.verticon.com/library/ci-tools:latest \
   -p context=images/ci-tools
 ```
+
+> **After rebuilding**, update the `ci-tools:latest@sha256:` digest pin in `argo-workflows-gitops/templates/image-build-push.yaml`. Otherwise `create-pr` keeps running the old digest. #145 (D7) tracks moving to immutable tags.
 
 ### Adding a new image to Harbor via CI
 
@@ -783,7 +795,7 @@ Caddy no longer fronts any cluster service — it's kept running only for mullet
 | Loki           | https://loki.verticon.com          |
 | Harbor (registry) | https://registry.verticon.com   |
 | Argo Workflows | https://workflows.verticon.com     |
-| Argo Events    | https://events.verticon.com/push   |
+| Argo Events    | https://events.verticon.com/push — git-push webhook (unauthenticated until #141 Release 2); payload: `scripts/hooks/README.md` |
 | ArgoCD         | https://argocd.verticon.com        |
 | FreshRSS       | https://freshrss.verticon.com      |
 | Wallabag       | https://wallabag.verticon.com      |

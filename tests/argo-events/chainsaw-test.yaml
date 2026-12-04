@@ -141,11 +141,18 @@ spec:
               [ "$IP" = "192.168.0.221" ] || { echo "Expected 192.168.0.221, got: $IP"; exit 1; }
               echo "MetalLB IP confirmed: $IP"
 
-    # The next two steps POST synthetic payloads to the webhook. The git-push
-    # sensor turns each one into a real git-push-build Workflow named after the
-    # payload's "service" field (sensor sets metadata.generateName from it).
-    # Those Workflows can never clone, so left alone they sit as Init:Error pods
-    # for the 3-day failure TTL (issue #138).
+    # The next steps POST synthetic payloads to the webhook. The git-push
+    # sensor turns each payload that passes its allowlist (data filters, issue
+    # #141) into a real Workflow from the image-build-push
+    # ClusterWorkflowTemplate, named after the payload's "service" field
+    # (sensor sets metadata.generateName from it).
+    #
+    # Positive payloads must pass the allowlist, so they use
+    # repo https://github.com/jconlon/chainsaw-nonexistent-<run-id>: allowlisted,
+    # but the repo does not exist, so the git-clone init container fails with
+    # "repository not found" and nothing is ever built or pushed. commit is a
+    # 40-hex value and image lives under registry.verticon.com. Left alone,
+    # those Workflows sit as Init:Error pods for the 3-day failure TTL (#138).
     #
     # Each step therefore uses a per-run prefix derived from chainsaw's ephemeral
     # $namespace (unique per run) and deletes exactly the Workflow(s) carrying
@@ -162,11 +169,13 @@ spec:
               - name: NS
                 value: ($namespace)
             content: |
-              PREFIX="health-check-${NS#chainsaw-}-"
+              RUN=$(printf '%s' "${NS#chainsaw-}" | cut -c1-20)
+              PREFIX="health-check-${RUN}-"
+              COMMIT=$(printf '%040x' "$(date +%s)")
               STATUS=$(curl -sf -o /dev/null -w "%{http_code}" \
                 -X POST http://192.168.0.221:12000/push \
                 -H 'Content-Type: application/json' \
-                -d "{\"repo\":\"https://git.example.invalid/health-check.git\",\"commit\":\"abc123\",\"image\":\"test:latest\",\"service\":\"${PREFIX}\",\"spec-repo-url\":\"\",\"spec-manifest\":\"\"}" 2>/dev/null)
+                -d "{\"repo\":\"https://github.com/jconlon/chainsaw-nonexistent-${RUN}\",\"commit\":\"${COMMIT}\",\"image\":\"registry.verticon.com/library/chainsaw-test:${COMMIT}\",\"service\":\"${PREFIX}\",\"spec-repo-url\":\"\",\"spec-manifest\":\"\"}" 2>/dev/null)
               [ "$STATUS" = "200" ] || { echo "Expected 200, got: $STATUS"; exit 1; }
               echo "Webhook endpoint returned 200"
       finally:
@@ -176,7 +185,8 @@ spec:
               - name: NS
                 value: ($namespace)
             content: |
-              PREFIX="health-check-${NS#chainsaw-}-"
+              RUN=$(printf '%s' "${NS#chainsaw-}" | cut -c1-20)
+              PREFIX="health-check-${RUN}-"
               # Literal prefix + exactly the 5-char generateName suffix.
               RE="^workflow\.argoproj\.io/${PREFIX}[a-z0-9]{5}$"
               list_wfs() {
@@ -202,7 +212,7 @@ spec:
               echo "$WFS" | xargs kubectl delete -n argo-workflows --wait=false
 
     - name: argo-events-e2e-trigger
-      description: POST to webhook triggers a git-push-build workflow within 60s
+      description: POST to webhook triggers an image-build-push workflow within 60s
       try:
         - script:
             timeout: 90s
@@ -211,13 +221,15 @@ spec:
                 value: ($namespace)
             content: |
               # Use kubectl — the argo CLI is not available in the chainsaw container.
-              PREFIX="git-push-test-${NS#chainsaw-}-"
-              COMMIT=$(date +%s)
-              # .invalid (RFC 2606) can never resolve, so the clone always fails and
-              # no image is ever pushed; the test only checks that a Workflow appears.
+              RUN=$(printf '%s' "${NS#chainsaw-}" | cut -c1-20)
+              PREFIX="git-push-test-${RUN}-"
+              COMMIT=$(printf '%040x' "$(date +%s)")
+              # The repo is allowlisted (github.com/jconlon) but does not exist, so
+              # the clone always fails and no image is ever pushed; the test only
+              # checks that a Workflow appears.
               curl -sS -f -o /dev/null -X POST http://192.168.0.221:12000/push \
                 -H 'Content-Type: application/json' \
-                -d "{\"repo\":\"https://git.example.invalid/test.git\",\"commit\":\"${COMMIT}\",\"image\":\"registry.verticon.com/library/test:${COMMIT}\",\"service\":\"${PREFIX}\",\"spec-repo-url\":\"\",\"spec-manifest\":\"\"}" \
+                -d "{\"repo\":\"https://github.com/jconlon/chainsaw-nonexistent-${RUN}\",\"commit\":\"${COMMIT}\",\"image\":\"registry.verticon.com/library/chainsaw-test:${COMMIT}\",\"service\":\"${PREFIX}\",\"spec-repo-url\":\"\",\"spec-manifest\":\"\"}" \
                 || { echo "webhook POST to http://192.168.0.221:12000/push failed (curl exit $?)"; exit 1; }
 
               # Poll for this run's workflow (up to 60s): literal prefix + 5-char suffix.
@@ -241,7 +253,8 @@ spec:
               - name: NS
                 value: ($namespace)
             content: |
-              PREFIX="git-push-test-${NS#chainsaw-}-"
+              RUN=$(printf '%s' "${NS#chainsaw-}" | cut -c1-20)
+              PREFIX="git-push-test-${RUN}-"
               # Literal prefix + exactly the 5-char generateName suffix.
               RE="^workflow\.argoproj\.io/${PREFIX}[a-z0-9]{5}$"
               list_wfs() {
@@ -264,6 +277,79 @@ spec:
               WFS=$(list_wfs)
               [ -n "$WFS" ] || exit 0
               echo "Deleting: $WFS"
+              echo "$WFS" | xargs kubectl delete -n argo-workflows --wait=false
+
+    # Negative case (issue #141): payloads that violate the sensor's allowlist
+    # are still accepted by the EventSource (HTTP 200) but must never become a
+    # Workflow. Runs after argo-events-e2e-trigger, which proves the sensor is
+    # live and submits within seconds, so a 45s quiet window is meaningful.
+    - name: argo-events-allowlist-rejects
+      description: Non-allowlisted payloads return 200 but trigger no workflow
+      try:
+        - script:
+            timeout: 90s
+            env:
+              - name: NS
+                value: ($namespace)
+            content: |
+              RUN=$(printf '%s' "${NS#chainsaw-}" | cut -c1-20)
+              PREFIX="allowlist-test-${RUN}-"
+              COMMIT=$(printf '%040x' "$(date +%s)")
+              REPO="https://github.com/jconlon/chainsaw-nonexistent-${RUN}"
+              IMAGE="registry.verticon.com/library/chainsaw-test:${COMMIT}"
+              post() {
+                STATUS=$(curl -sS -o /dev/null -w "%{http_code}" \
+                  -X POST http://192.168.0.221:12000/push \
+                  -H 'Content-Type: application/json' -d "$1" 2>/dev/null)
+                [ "$STATUS" = "200" ] || { echo "Expected 200 for $2, got: $STATUS"; exit 1; }
+                echo "POST ($2) returned 200"
+              }
+              # Each payload is valid except for one field. RUN is cut to 20 chars so
+              # every service prefix stays within the sensor's 41-char limit.
+              post "{\"repo\":\"https://git.example.invalid/allowlist-${RUN}.git\",\"commit\":\"${COMMIT}\",\"image\":\"${IMAGE}\",\"service\":\"${PREFIX}\",\"spec-repo-url\":\"\",\"spec-manifest\":\"\"}" "repo outside github.com/jconlon"
+              post "{\"repo\":\"${REPO}\",\"commit\":\"${COMMIT}\",\"image\":\"evil.example/chainsaw-test:${COMMIT}\",\"service\":\"${PREFIX}\",\"spec-repo-url\":\"\",\"spec-manifest\":\"\"}" "image outside registry.verticon.com"
+              # JSON \n: the decoded repo value contains a real newline.
+              post "{\"repo\":\"${REPO}\\nnewline-test\",\"commit\":\"${COMMIT}\",\"image\":\"${IMAGE}\",\"service\":\"${PREFIX}\",\"spec-repo-url\":\"\",\"spec-manifest\":\"\"}" "newline in repo"
+              post "{\"repo\":\"${REPO}\",\"commit\":\"${COMMIT}\",\"image\":\"${IMAGE}\",\"service\":\"${PREFIX}\",\"spec-repo-url\":\"${REPO}\",\"spec-manifest\":\"deploy/../../etc/x.yaml\"}" "'..' in spec-manifest"
+              post "{\"repo\":\"${REPO}\",\"commit\":\"$(printf '%s' "$COMMIT" | cut -c1-7)\",\"image\":\"${IMAGE}\",\"service\":\"${PREFIX}\",\"spec-repo-url\":\"\",\"spec-manifest\":\"\"}" "short (non-40-hex) commit"
+
+              # Quiet window measured on elapsed time, not iteration count, so a
+              # slow kubectl call cannot shorten it.
+              RE="^workflow\.argoproj\.io/${PREFIX}[a-z0-9]{5}$"
+              END=$(( $(date +%s) + 45 ))
+              while [ "$(date +%s)" -lt "$END" ]; do
+                WF=$(kubectl get workflow -n argo-workflows \
+                  -l events.argoproj.io/sensor=git-push -o name 2>/dev/null \
+                  | grep -E "$RE" || true)
+                if [ -n "$WF" ]; then
+                  echo "FAIL: allowlist did not drop a payload; workflow created: $WF"
+                  exit 1
+                fi
+                sleep 3
+              done
+              echo "No workflow with prefix ${PREFIX} within 45s — allowlist enforced"
+      finally:
+        - script:
+            timeout: 30s
+            env:
+              - name: NS
+                value: ($namespace)
+            content: |
+              # Only matters if the filters regressed: delete anything that leaked.
+              # The try block exits on the first leaked workflow, so give a
+              # second (late) submission a moment to land before listing.
+              RUN=$(printf '%s' "${NS#chainsaw-}" | cut -c1-20)
+              PREFIX="allowlist-test-${RUN}-"
+              RE="^workflow\.argoproj\.io/${PREFIX}[a-z0-9]{5}$"
+              list_wfs() {
+                kubectl get workflow -n argo-workflows \
+                  -l events.argoproj.io/sensor=git-push -o name 2>/dev/null \
+                  | grep -E "$RE" || true
+              }
+              [ -n "$(list_wfs)" ] || exit 0
+              sleep 5
+              WFS=$(list_wfs)
+              echo "Deleting leaked: $WFS"
               echo "$WFS" | xargs kubectl delete -n argo-workflows --wait=false
 
     - name: argo-events-clusterworkflowtemplate-exists

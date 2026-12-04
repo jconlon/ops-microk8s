@@ -625,6 +625,8 @@ The Argo Events WebhookEventSource is exposed at https://events.verticon.com/pus
 
 **DNS**: Cloudflare A record: events.verticon.com → 192.168.0.224 (shared kgateway IP, DNS only, not proxied)
 
-**Test**: `curl -X POST https://events.verticon.com/push -d '{"repo":"test","commit":"abc"}' -H 'Content-Type: application/json'`
+**Payload**: the `git-push` Sensor triggers the `image-build-push` ClusterWorkflowTemplate only when all six fields pass its allowlist (issue #141). Any other payload is dropped silently: the webhook still returns HTTP 200. The webhook is still unauthenticated; a bearer token and removal of the plain-HTTP `192.168.0.221` LB are planned (#141 Release 2).
 
-**Git hook**: See `scripts/hooks/README.md` for instructions on installing the `post-push.tmpl` hook in any application repository to fire CI builds on `git push`.
+**Test**: use the example under "Testing the hook manually" in `scripts/hooks/README.md`. A minimal payload such as `{"repo":"test","commit":"abc"}` is dropped and creates no Workflow. A valid payload creates a real Workflow.
+
+**Git hook**: The canonical post-push hook lives in the `project-templates` repo (`scripts/hooks/post-push`); see `scripts/hooks/README.md` for the payload the sensor's allowlist accepts.

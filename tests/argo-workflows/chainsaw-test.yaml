@@ -66,6 +66,54 @@ spec:
               metadata:
                 name: image-build-push
 
+    - name: argo-workflows-image-build-push-hardened
+      description: image-build-push has no parameter templates inside shell scripts, pins every image by digest, and keeps the SA token out of user containers (issue #141)
+      try:
+        - script:
+            content: |
+              kubectl get clusterworkflowtemplate image-build-push -o json | python3 -c '
+              import json, sys
+              SHELLS = {"sh", "bash", "/bin/sh", "/bin/bash", "ash", "/bin/ash"}
+              bad = []
+              spec = json.load(sys.stdin)["spec"]
+              if spec.get("automountServiceAccountToken") is not False:
+                  bad.append("spec.automountServiceAccountToken must be false")
+              if not (spec.get("executor") or {}).get("serviceAccountName"):
+                  bad.append("spec.executor.serviceAccountName must be set")
+              for t in spec["templates"]:
+                  if t.get("automountServiceAccountToken") is True:
+                      bad.append(t["name"] + ": template sets automountServiceAccountToken: true")
+                  cs = list(t.get("initContainers") or [])
+                  for k in ("container", "script"):
+                      if k in t:
+                          cs.append(t[k])
+                  for c in cs:
+                      name = t["name"] + "/" + c.get("name", "main")
+                      cmd = c.get("command") or []
+                      if "source" in t.get("script", {}) and c is t.get("script"):
+                          body = c["source"]
+                      elif any(x in SHELLS for x in cmd):
+                          body = "\n".join(cmd + (c.get("args") or []))
+                      else:
+                          body = ""
+                      if "{{" in body:
+                          bad.append(name + ": {{...}} template inside a shell script (pass it via env)")
+                      if "@sha256:" not in c.get("image", ""):
+                          bad.append(name + ": image not pinned by digest: " + c.get("image", ""))
+              if bad:
+                  print("\n".join(bad))
+                  sys.exit(1)
+              print("image-build-push: no {{...}} in shell scripts; all images pinned by digest; SA token not automounted")
+              ' || exit 1
+              # Argo mounts the executor token from <sa>.service-account-token;
+              # without it every image-build-push pod sticks in FailedMount.
+              SA=$(kubectl get clusterworkflowtemplate image-build-push -o jsonpath='{.spec.executor.serviceAccountName}')
+              # Count bytes only; the token value is never held in a variable.
+              LEN=$(kubectl get secret "${SA}.service-account-token" -n argo-workflows \
+                -o jsonpath='{.data.token}' 2>/dev/null | wc -c)
+              [ "$LEN" -gt 0 ] || { echo "executor token Secret ${SA}.service-account-token missing or not populated"; exit 1; }
+              echo "executor token Secret ${SA}.service-account-token present"
+
     - name: argo-workflows-controller-running
       description: Argo Workflows controller Deployment is available
       try:

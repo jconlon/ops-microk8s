@@ -1,0 +1,38 @@
+# Token Secret for the argo-workflow ServiceAccount (created by the Helm chart,
+# argo-workflows-gitops/helm/argo-workflows-values.yaml).
+#
+# image-build-push sets automountServiceAccountToken: false with
+# executor.serviceAccountName: argo-workflow (issue #141), so the SA token is
+# kept out of user containers (git-clone, kaniko, create-pr). Argo v3.6 then
+# mounts the executor's token into its own init/wait containers from a Secret
+# named exactly <serviceAccountName>.service-account-token. Kubernetes >= 1.24
+# no longer creates it automatically, so it is declared here; the token
+# controller fills in data.token / ca.crt / namespace.
+# See https://argo-workflows.readthedocs.io/en/latest/service-account-secrets/
+#
+# Rotation: delete the Secret
+#   kubectl delete secret argo-workflow.service-account-token -n argo-workflows
+# ArgoCD selfHeal recreates it and the token controller fills in a new token
+# (the old one stops working once its Secret is gone). Workflows started in
+# between stick in FailedMount until it is back; activeDeadlineSeconds on
+# image-build-push bounds them.
+#
+# Caveats:
+#   - The token is bound to the SA's UID: if the argo-workflow SA is recreated
+#     (Helm chart reinstall, namespace rebuild), this token is invalidated.
+#     Delete the Secret so it is reissued for the new SA.
+#   - Do NOT add a `secrets:` list to the ServiceAccount. Argo prefers a token
+#     Secret listed there over <sa>.service-account-token, which redirects the
+#     executor to a different (possibly legacy or unpopulated) Secret.
+#   - Until RBAC is enforced and the SA is scoped to the executor's minimum
+#     permissions (#144: workflowtaskresults create/patch, pods/log get, etc.),
+#     this token is effectively cluster-admin; it must only ever reach Argo's
+#     own init/wait containers.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: argo-workflow.service-account-token
+  namespace: argo-workflows
+  annotations:
+    kubernetes.io/service-account.name: argo-workflow
+type: kubernetes.io/service-account-token
