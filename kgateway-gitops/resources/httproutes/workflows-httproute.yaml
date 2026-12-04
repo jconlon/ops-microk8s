@@ -24,3 +24,11 @@ spec:
           kind: Service
           group: ""
           weight: 1
+      # argo-server's UI holds long-lived SSE watches (/api/v1/workflow-events/,
+      # event-sources, sensors) and log streams; Envoy's 15s default route
+      # timeout reset them at exactly 15s (issue #149). "0s" disables the
+      # route timeout (Gateway API GEP-1742; kgateway maps it to
+      # RouteAction.timeout=0). backendRequest is deliberately unset: kgateway
+      # prefers it over request when both are set, which would re-impose a limit.
+      timeouts:
+        request: "0s"
