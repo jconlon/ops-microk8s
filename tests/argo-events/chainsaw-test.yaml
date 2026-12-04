@@ -141,66 +141,129 @@ spec:
               [ "$IP" = "192.168.0.221" ] || { echo "Expected 192.168.0.221, got: $IP"; exit 1; }
               echo "MetalLB IP confirmed: $IP"
 
+    # The next two steps POST synthetic payloads to the webhook. The git-push
+    # sensor turns each one into a real git-push-build Workflow named after the
+    # payload's "service" field (sensor sets metadata.generateName from it).
+    # Those Workflows can never clone, so left alone they sit as Init:Error pods
+    # for the 3-day failure TTL (issue #138).
+    #
+    # Each step therefore uses a per-run prefix derived from chainsaw's ephemeral
+    # $namespace (unique per run) and deletes exactly the Workflow(s) carrying
+    # that prefix AND the events.argoproj.io/sensor=git-push label in a
+    # `finally` block. `finally` runs whether the step passed or failed, and it
+    # polls before deleting because the sensor submits the Workflow a few
+    # seconds after the POST. Real git-push builds can never match the prefix.
     - name: argo-events-webhook-reachable
       description: Webhook endpoint is reachable at the MetalLB IP (POST returns 200)
       try:
         - script:
             timeout: 30s
+            env:
+              - name: NS
+                value: ($namespace)
             content: |
+              PREFIX="health-check-${NS#chainsaw-}-"
               STATUS=$(curl -sf -o /dev/null -w "%{http_code}" \
                 -X POST http://192.168.0.221:12000/push \
                 -H 'Content-Type: application/json' \
-                -d '{"repo":"test","commit":"abc123","image":"test:latest","service":"health-check","spec-repo-url":"","spec-manifest":""}' 2>/dev/null)
+                -d "{\"repo\":\"https://git.example.invalid/health-check.git\",\"commit\":\"abc123\",\"image\":\"test:latest\",\"service\":\"${PREFIX}\",\"spec-repo-url\":\"\",\"spec-manifest\":\"\"}" 2>/dev/null)
               [ "$STATUS" = "200" ] || { echo "Expected 200, got: $STATUS"; exit 1; }
               echo "Webhook endpoint returned 200"
+      finally:
+        - script:
+            timeout: 60s
+            env:
+              - name: NS
+                value: ($namespace)
+            content: |
+              PREFIX="health-check-${NS#chainsaw-}-"
+              # Literal prefix + exactly the 5-char generateName suffix.
+              RE="^workflow\.argoproj\.io/${PREFIX}[a-z0-9]{5}$"
+              list_wfs() {
+                kubectl get workflow -n argo-workflows \
+                  -l events.argoproj.io/sensor=git-push -o name 2>/dev/null \
+                  | grep -E "$RE" || true
+              }
+              WFS=""
+              for i in $(seq 1 15); do
+                WFS=$(list_wfs)
+                [ -n "$WFS" ] && break
+                sleep 2
+              done
+              if [ -z "$WFS" ]; then
+                echo "WARNING: no workflow with prefix ${PREFIX} appeared within 30s; nothing deleted. If the sensor was slow, it may have leaked (issue #138)."
+                exit 0
+              fi
+              # Give a late duplicate delivery a moment to land, then delete all matches.
+              sleep 3
+              WFS=$(list_wfs)
+              [ -n "$WFS" ] || exit 0
+              echo "Deleting: $WFS"
+              echo "$WFS" | xargs kubectl delete -n argo-workflows --wait=false
 
     - name: argo-events-e2e-trigger
       description: POST to webhook triggers a git-push-build workflow within 60s
       try:
         - script:
             timeout: 90s
+            env:
+              - name: NS
+                value: ($namespace)
             content: |
-              # Record existing workflows before triggering.
               # Use kubectl — the argo CLI is not available in the chainsaw container.
-              BEFORE=$(kubectl get workflow -n argo-workflows \
-                --no-headers 2>/dev/null | grep "^git-push-" | wc -l)
-
-              # POST the webhook payload
+              PREFIX="git-push-test-${NS#chainsaw-}-"
               COMMIT=$(date +%s)
-              curl -sf -X POST http://192.168.0.221:12000/push \
+              # .invalid (RFC 2606) can never resolve, so the clone always fails and
+              # no image is ever pushed; the test only checks that a Workflow appears.
+              curl -sS -f -o /dev/null -X POST http://192.168.0.221:12000/push \
                 -H 'Content-Type: application/json' \
-                -d "{\"repo\":\"https://github.com/jconlon/test\",\"commit\":\"${COMMIT}\",\"image\":\"registry.verticon.com/library/test:${COMMIT}\",\"service\":\"git-push-test\",\"spec-repo-url\":\"\",\"spec-manifest\":\"\"}" \
-                > /dev/null 2>&1
+                -d "{\"repo\":\"https://git.example.invalid/test.git\",\"commit\":\"${COMMIT}\",\"image\":\"registry.verticon.com/library/test:${COMMIT}\",\"service\":\"${PREFIX}\",\"spec-repo-url\":\"\",\"spec-manifest\":\"\"}" \
+                || { echo "webhook POST to http://192.168.0.221:12000/push failed (curl exit $?)"; exit 1; }
 
-              # Poll for a new workflow (up to 60s)
+              # Poll for this run's workflow (up to 60s): literal prefix + 5-char suffix.
+              RE="^workflow\.argoproj\.io/${PREFIX}[a-z0-9]{5}$"
               for i in $(seq 1 30); do
-                AFTER=$(kubectl get workflow -n argo-workflows \
-                  --no-headers 2>/dev/null | grep "^git-push-" | wc -l)
-                if [ "$AFTER" -gt "$BEFORE" ]; then
-                  echo "New git-push workflow detected (count: $AFTER)"
+                WF=$(kubectl get workflow -n argo-workflows \
+                  -l events.argoproj.io/sensor=git-push -o name 2>/dev/null \
+                  | grep -E "$RE" || true)
+                if [ -n "$WF" ]; then
+                  echo "git-push workflow created: $WF"
                   exit 0
                 fi
                 sleep 2
               done
-              echo "No new git-push workflow detected within 60s"
+              echo "No workflow with prefix ${PREFIX} detected within 60s"
               exit 1
-      # Delete the Workflows this test's synthetic webhooks triggered (issue #138).
-      # Both payloads (health-check from argo-events-webhook-reachable, git-push-test
-      # from this step) produce git-push-build Workflows that can never clone, so
-      # left alone they sit as Init:Error pods for the 3-day failure TTL.
-      # Runs whether the try block passed or failed. Matching on the sensor label
-      # plus the payload "service" name prefixes leaves real git-push builds alone.
       finally:
         - script:
             timeout: 60s
+            env:
+              - name: NS
+                value: ($namespace)
             content: |
-              WFS=$(kubectl get workflow -n argo-workflows \
-                -l events.argoproj.io/sensor=git-push -o name 2>/dev/null \
-                | grep -E '/(health-check|git-push-test)' || true)
+              PREFIX="git-push-test-${NS#chainsaw-}-"
+              # Literal prefix + exactly the 5-char generateName suffix.
+              RE="^workflow\.argoproj\.io/${PREFIX}[a-z0-9]{5}$"
+              list_wfs() {
+                kubectl get workflow -n argo-workflows \
+                  -l events.argoproj.io/sensor=git-push -o name 2>/dev/null \
+                  | grep -E "$RE" || true
+              }
+              WFS=""
+              for i in $(seq 1 15); do
+                WFS=$(list_wfs)
+                [ -n "$WFS" ] && break
+                sleep 2
+              done
               if [ -z "$WFS" ]; then
-                echo "No test-triggered workflows to clean up"
+                echo "WARNING: no workflow with prefix ${PREFIX} appeared within 30s; nothing deleted. If the sensor was slow, it may have leaked (issue #138)."
                 exit 0
               fi
+              # Give a late duplicate delivery a moment to land, then delete all matches.
+              sleep 3
+              WFS=$(list_wfs)
+              [ -n "$WFS" ] || exit 0
+              echo "Deleting: $WFS"
               echo "$WFS" | xargs kubectl delete -n argo-workflows --wait=false
 
     - name: argo-events-clusterworkflowtemplate-exists
