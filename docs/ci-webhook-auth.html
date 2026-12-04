@@ -1,0 +1,542 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CI Webhook Authentication — ops-microk8s</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --surface: #1a1d27;
+    --surface2: #22263a;
+    --border: #2e3350;
+    --text: #e2e4f0;
+    --muted: #8b90a8;
+    --accent: #7c9ef5;
+    --accent2: #9d7cf5;
+    --green: #4caf82;
+    --yellow: #e8c55a;
+    --red: #e06c75;
+    --orange: #e09a5c;
+    --code-bg: #12151f;
+    --radius: 6px;
+    font-size: 15px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    line-height: 1.65;
+    padding: 2rem 1rem;
+  }
+  .page { max-width: 920px; margin: 0 auto; }
+  h1 { font-size: 1.8rem; font-weight: 700; color: var(--accent); margin-bottom: 0.25rem; }
+  h2 { font-size: 1.2rem; font-weight: 600; color: var(--accent); margin: 2.5rem 0 0.75rem;
+       padding-bottom: 0.4rem; border-bottom: 1px solid var(--border); }
+  h3 { font-size: 1rem; font-weight: 600; color: var(--text); margin: 1.25rem 0 0.5rem; }
+  p  { margin-bottom: 0.75rem; }
+  ul { padding-left: 1.4rem; margin-bottom: 0.75rem; }
+  li { margin-bottom: 0.3rem; }
+  a  { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .subtitle { color: var(--muted); font-size: 0.9rem; margin-bottom: 0.5rem; }
+  .breadcrumb { font-size: 0.85rem; color: var(--muted); margin-bottom: 2rem; }
+  .breadcrumb a { color: var(--muted); }
+  .breadcrumb a:hover { color: var(--accent); }
+  code {
+    font-family: "JetBrains Mono", "Fira Code", monospace;
+    font-size: 0.85em;
+    background: var(--code-bg);
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    padding: 0.1em 0.4em;
+    color: #c9d1d9;
+  }
+  pre {
+    background: var(--code-bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 1rem 1.2rem;
+    overflow-x: auto;
+    margin: 0.5rem 0 1rem;
+    font-family: "JetBrains Mono", "Fira Code", monospace;
+    font-size: 0.84rem;
+    line-height: 1.6;
+    color: #c9d1d9;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-bottom: 1.25rem;
+    font-size: 0.88rem;
+  }
+  th {
+    background: var(--surface2);
+    color: var(--muted);
+    font-weight: 600;
+    text-align: left;
+    padding: 0.55rem 0.8rem;
+    border-bottom: 1px solid var(--border);
+    text-transform: uppercase;
+    font-size: 0.78rem;
+    letter-spacing: 0.05em;
+  }
+  td {
+    padding: 0.55rem 0.8rem;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  tr:last-child td { border-bottom: none; }
+  tr:hover td { background: var(--surface); }
+  .badge {
+    display: inline-block;
+    font-size: 0.72rem;
+    font-weight: 600;
+    padding: 0.15em 0.55em;
+    border-radius: 3px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  .badge-green  { background: #1a3328; color: var(--green);  border: 1px solid #2a4a3a; }
+  .badge-blue   { background: #1a2240; color: var(--accent); border: 1px solid #263060; }
+  .badge-purple { background: #241f3a; color: var(--accent2);border: 1px solid #352a50; }
+  .badge-yellow { background: #2e2610; color: var(--yellow); border: 1px solid #4a3e18; }
+  .badge-orange { background: #2e1e0a; color: var(--orange); border: 1px solid #4a3010; }
+  .callout {
+    border-left: 3px solid;
+    border-radius: 0 var(--radius) var(--radius) 0;
+    padding: 0.75rem 1rem;
+    margin-bottom: 1rem;
+    font-size: 0.9rem;
+  }
+  .callout-note { border-color: var(--accent);  background: #141926; }
+  .callout-tip  { border-color: var(--green);   background: #151f1a; }
+  .callout-warn   { border-color: var(--yellow); background: #1e1a0f; }
+  .callout strong { font-weight: 700; }
+  .callout-note strong { color: var(--accent); }
+  .callout-tip  strong { color: var(--green); }
+  .callout-warn strong { color: var(--yellow); }
+  .grid-3 {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 0.75rem;
+    margin-bottom: 1rem;
+  }
+  .grid-2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.75rem;
+    margin-bottom: 1rem;
+  }
+  @media (max-width: 700px) { .grid-3, .grid-2 { grid-template-columns: 1fr; } }
+  .stat-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 0.9rem 1rem;
+  }
+  .stat-label { font-size: 0.75rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+  .stat-value { font-size: 1.4rem; font-weight: 700; color: var(--accent); margin: 0.1rem 0; }
+  .stat-sub   { font-size: 0.8rem; color: var(--muted); }
+  .node-row { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+  .node-chip {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 0.25rem 0.7rem;
+    font-size: 0.82rem;
+    font-family: monospace;
+  }
+  .node-cp { border-color: var(--accent); color: var(--accent); }
+  .node-w  { border-color: var(--border); color: var(--text); }
+  .node-g  { border-color: var(--orange); color: var(--orange); }
+  hr { border: none; border-top: 1px solid var(--border); margin: 2rem 0; }
+  .toc {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 1rem 1.3rem;
+    margin-bottom: 2rem;
+    font-size: 0.9rem;
+    columns: 2;
+  }
+  @media (max-width: 600px) { .toc { columns: 1; } }
+  .toc h4 { color: var(--muted); font-size: 0.75rem; text-transform: uppercase;
+             letter-spacing: 0.06em; margin-bottom: 0.5rem; column-span: all; }
+  .toc ul { padding-left: 1.2rem; margin: 0; }
+  .toc li { margin-bottom: 0.2rem; break-inside: avoid; }
+</style>
+</head>
+<body>
+<div class="page">
+
+<p class="breadcrumb"><a href="index.html">ops-microk8s</a> › CI Webhook Authentication</p>
+<h1>CI Webhook Authentication</h1>
+<p class="subtitle">Why the git-push CI webhook needs a bearer token, how the token works in the cluster, and what it changes for the repos that call it (issue #141)</p>
+
+<div class="toc">
+  <h4>Contents</h4>
+  <ul>
+    <li><a href="#why">Why: the threat model</a></li>
+    <li><a href="#flow">End-to-end flow</a></li>
+    <li><a href="#token">The token: one secret, two copies</a></li>
+    <li><a href="#setup">Creating and checking the copies</a></li>
+    <li><a href="#rotate">Rotation</a></li>
+    <li><a href="#rbac">This is not Kubernetes RBAC</a></li>
+    <li><a href="#gaps">Known gaps</a></li>
+    <li><a href="#repos">Impact on other repos</a></li>
+    <li><a href="#status">Rollout status</a></li>
+    <li><a href="#troubleshooting">Troubleshooting</a></li>
+  </ul>
+</div>
+
+<!-- ── Why ─────────────────────────────────────────────────────────── -->
+<h2 id="why">Why: the threat model</h2>
+
+<p>CI in this cluster is event-driven. A developer pushes to GitHub, a hook POSTs a JSON payload to the Argo Events webhook, and the <code>git-push</code> Sensor submits a Workflow from the <code>image-build-push</code> ClusterWorkflowTemplate. That Workflow clones the repo with the GitHub PAT (Secret <code>github-pat</code>), builds the image with Kaniko, pushes it to Harbor with the robot account (Secret <code>harbor-credentials</code>) and, if asked, opens a PR against a spec repo.</p>
+
+<p>Before #141 the webhook had no authentication at all. It was reachable on the LAN at <code>http://192.168.0.221:12000/push</code> (a plain-HTTP MetalLB LoadBalancer) and through kgateway at <code>https://events.verticon.com/push</code> (the route matched <code>PathPrefix /</code>). The Sensor copied the six body fields straight into Workflow parameters. So anyone on the LAN could make the cluster clone any repo, push any image name and tag to Harbor, and open PRs against any repo the PAT reaches, all with the cluster's credentials. The template also put parameters directly into <code>sh -c</code> scripts, so a crafted parameter could inject shell commands into a container that held those credentials.</p>
+
+<p>#141 closed this in two releases:</p>
+
+<table>
+  <thead><tr><th>Release</th><th>Question it answers</th><th>What changed</th></tr></thead>
+  <tbody>
+    <tr>
+      <td><span class="badge badge-blue">Release 1</span><br><code>e352028</code></td>
+      <td><strong>What</strong> may be built</td>
+      <td>
+        <ul>
+          <li>Sensor data filters: an anchored allowlist on all six payload fields (see <a href="#repos">below</a>).</li>
+          <li>Sensor RBAC narrowed from a <code>*</code> ClusterRole to a Role plus a read-only ClusterRole.</li>
+          <li><code>image-build-push</code> hardened: parameters go through env, never into script text; every parameter is re-validated and fails closed; a 40-hex <code>revision</code> must be reachable from a branch of origin (tags, PR refs and fork commits are refused); the PAT reaches git only through an env-only credential helper; images pinned by digest; the SA token is not mounted into user containers; runs are capped at 1 h (<code>activeDeadlineSeconds: 3600</code>).</li>
+        </ul>
+      </td>
+    </tr>
+    <tr>
+      <td><span class="badge badge-blue">Release 2</span><br><code>4603e1d</code></td>
+      <td><strong>Who</strong> may trigger a build</td>
+      <td>
+        <ul>
+          <li>Bearer token on the webhook (EventSource <code>authSecret</code>).</li>
+          <li>The plain-HTTP <code>192.168.0.221</code> LoadBalancer removed.</li>
+          <li>kgateway HTTPS is the only external HTTP entry point, and its route matches only <code>Exact /push</code> with method <code>POST</code>.</li>
+        </ul>
+      </td>
+    </tr>
+  </tbody>
+</table>
+
+<p>The two layers work together. The token stops strangers from triggering builds. The allowlist and template hardening limit what a token holder, or anyone who gets past the token (see <a href="#gaps">#147</a>), can make the pipeline do.</p>
+
+<!-- ── Flow ────────────────────────────────────────────────────────── -->
+<h2 id="flow">End-to-end flow</h2>
+
+<pre>developer workstation
+  just push
+    → git push                         (to https://github.com/jconlon/&lt;repo&gt;)
+    → bash scripts/hooks/post-push     (runs only if git push succeeded)
+        builds the 6-field JSON payload, pre-checks it with the Sensor's regexes
+        reads the token from ~/.config/verticon/argo-events-token (or env ARGO_EVENTS_TOKEN)
+        sends "Authorization: Bearer &lt;token&gt;" to curl on stdin (-H @-)
+          │
+          ▼  HTTPS POST https://events.verticon.com/push
+kgateway  cluster-gateway, 192.168.0.224, listener https-events (Let's Encrypt cert)
+          HTTPRoute "events": Exact /push + POST only, anything else → 404
+          │
+          ▼  plain HTTP on the pod network → git-push-eventsource-svc:12000
+EventSource git-push (argo-events)
+          compares the Bearer header with Secret git-push-webhook-token / key token
+          missing or wrong → 401, nothing is created
+          │
+          ▼
+EventBus  Kafka topic argo-events-default (Strimzi, kafka-system)
+          │
+          ▼
+Sensor git-push (argo-events)
+          6 anchored data filters, all must match
+          any mismatch → event dropped silently (the caller already got HTTP 200)
+          │
+          ▼  argo submit, as ServiceAccount argo-events-sensor-sa
+Workflow  from ClusterWorkflowTemplate image-build-push, in argo-workflows
+          git-clone   re-validates every parameter, checks the commit is on a branch of origin
+          kaniko      builds and pushes → registry.verticon.com/&lt;project&gt;/&lt;name&gt;:&lt;tag&gt;
+          create-pr   only when spec-repo-url is set: updates the image tag in the spec
+                      repo's manifest and opens a PR</pre>
+
+<div class="callout callout-note">
+  <strong>Where the check happens.</strong> The token is checked in the EventSource pod, not at the gateway. Every HTTP path is covered, in-cluster callers included (the ClusterIP Service or the pod IP also need the token). Between kgateway and the pod the request is plain HTTP on the pod network, so the token crosses it in the clear.
+</div>
+
+<!-- ── Token ───────────────────────────────────────────────────────── -->
+<h2 id="token">The token: one secret, two copies</h2>
+
+<p>There is one shared secret. It lives in Google Secret Manager and is copied to two places: the cluster, which checks it, and each workstation that pushes, which sends it.</p>
+
+<table>
+  <thead><tr><th>Copy</th><th>Where</th><th>Created by</th><th>Used by</th></tr></thead>
+  <tbody>
+    <tr>
+      <td>Source of truth</td>
+      <td>GSM secret <code>argo-events-git-push-webhook-token</code> in project <code>1000827005146</code></td>
+      <td>The user. Recommended generator: <code>openssl rand -hex 32</code> (64 hex characters; hex has no shell-special characters and no internal CR/LF). The current version was created by hand (a random value with symbols), so its length is not 64. Agents never handle the value.</td>
+      <td>teller (<code>teller/.teller-argo-events.yml</code>, env <code>GIT_PUSH_WEBHOOK_TOKEN</code>)</td>
+    </tr>
+    <tr>
+      <td>Server copy</td>
+      <td>K8s Secret <code>argo-events/git-push-webhook-token</code>, key <code>token</code></td>
+      <td>teller → <code>kubectl apply --server-side</code></td>
+      <td>The <code>git-push</code> EventSource, through <code>authSecret</code>. It is mounted as a Secret volume and re-read on every request; kubelet refreshes the mount within ~60–90 s of a change.</td>
+    </tr>
+    <tr>
+      <td>Client copy</td>
+      <td><code>~/.config/verticon/argo-events-token</code> (honours <code>XDG_CONFIG_HOME</code>), mode 600, on each workstation that pushes. Today that is one machine.</td>
+      <td>teller → file write with <code>umask 077</code></td>
+      <td>The CI hook. Env <code>ARGO_EVENTS_TOKEN</code> overrides the file for CI or one-offs; prefer the file, because an exported variable is inherited by every child process.</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>The hook never puts the token in a command line. <code>printf</code> is a bash builtin, so it never shows up in argv, and curl reads the header from stdin with <code>-H @-</code>. The token therefore never appears in <code>ps</code>, shell history or hook output. The hook also refuses any URL that is not <code>https://</code> (and passes <code>--proto '=https'</code> to curl), so the token never crosses the LAN in cleartext.</p>
+
+<!-- ── Setup ───────────────────────────────────────────────────────── -->
+<h2 id="setup">Creating and checking the copies</h2>
+
+<p>Run these from the <code>ops-microk8s</code> directory. Each one pipes the token on stdin; none of them prints it.</p>
+
+<h3>Server copy (K8s Secret)</h3>
+<pre>teller run --config teller/.teller-argo-events.yml -- bash -c '
+  printf %s "$GIT_PUSH_WEBHOOK_TOKEN" | kubectl create secret generic git-push-webhook-token \
+    --namespace argo-events --from-file=token=/dev/stdin \
+    --dry-run=client -o yaml | kubectl apply --server-side -f -
+'</pre>
+<p>Verify by byte count only. Expect a non-zero count of at least <code>16</code>; it is <code>64</code> only for a token made with <code>openssl rand -hex 32</code>:</p>
+<pre>kubectl get secret git-push-webhook-token -n argo-events -o jsonpath='{.data.token}' | base64 -d | wc -c</pre>
+
+<h3>Client copy (workstation token file)</h3>
+<pre>teller run --config teller/.teller-argo-events.yml -- bash -c '
+  umask 077
+  dir="${XDG_CONFIG_HOME:-$HOME/.config}/verticon"
+  mkdir -p "$dir"
+  printf %s "$GIT_PUSH_WEBHOOK_TOKEN" &gt; "$dir/argo-events-token"
+  chmod 600 "$dir/argo-events-token"
+'</pre>
+<p><code>umask 077</code> only sets the mode of a new file; <code>chmod 600</code> also fixes a file that already existed with a looser mode.</p>
+<p>Verify that the client copy matches the server copy. The two must have the same non-zero byte count (at least 16) and should be byte-identical. This comparison prints only a verdict, never the token (expect <code>MATCH</code>), and <code>stat</code> prints the mode (expect <code>600</code>):</p>
+<pre>cmp -s &lt;(kubectl get secret git-push-webhook-token -n argo-events -o jsonpath='{.data.token}' | base64 -d) ~/.config/verticon/argo-events-token &amp;&amp; echo MATCH || echo DIFFER
+stat -c %a ~/.config/verticon/argo-events-token</pre>
+<p><code>DIFFER</code> usually means one copy is from an older GSM version: re-run both teller commands. Do not compare by eye.</p>
+
+<div class="callout callout-warn">
+  <strong>Paste the teller commands carefully.</strong> If a terminal or editor wraps the <code>bash -c '...'</code> body so that <code>"$GIT_PUSH_WEBHOOK_TOKEN"</code> ends up at the start of a line, bash runs the token as a command and prints it in a <code>command not found</code> error. If that happens, treat the token as exposed and <a href="#rotate">rotate</a> it.
+</div>
+
+<div class="callout callout-warn">
+  <strong>Ordering: the Secret first.</strong> The K8s Secret must exist before the EventSource <code>authSecret</code> change syncs. <code>authSecret</code> is a non-optional Secret volume and the Deployment rolls out with RollingUpdate (1 replica, <code>maxUnavailable 0</code>). If the Secret is missing, the new pod hangs in <code>ContainerCreating</code> and the old, <strong>unauthenticated</strong> pod keeps serving. Auth is then silently not enforced and nothing visibly breaks. Check with <code>kubectl get pods -n argo-events -l eventsource-name=git-push</code> after the sync.
+</div>
+
+<!-- ── Rotate ──────────────────────────────────────────────────────── -->
+<h2 id="rotate">Rotation</h2>
+
+<ol style="padding-left:1.4rem; margin-bottom:0.75rem;">
+  <li>Add a new version of <code>argo-events-git-push-webhook-token</code> in GSM. Recommended: <code>openssl rand -hex 32</code>, whose hex output has no shell-special characters.</li>
+  <li>Re-run the <a href="#setup">server-copy teller command</a>. The EventSource picks the new value up within ~60–90 s without a restart. For an immediate switch, restart it: <code>kubectl delete pod -n argo-events -l eventsource-name=git-push</code>.</li>
+  <li>Re-run the <a href="#setup">client-copy teller command</a> on every workstation that pushes.</li>
+  <li>Destroy the old GSM version.</li>
+</ol>
+
+<p>There is a single token and no overlap window. Between steps 2 and 3, hooks get <strong>401</strong> and no build is triggered (the hook still exits 0, so the push itself succeeds). Do step 3 right after step 2.</p>
+
+<!-- ── RBAC ────────────────────────────────────────────────────────── -->
+<h2 id="rbac">This is not Kubernetes RBAC</h2>
+
+<p>It is easy to read "the webhook now checks who is calling" as "RBAC is in use now". It is not, and the difference matters.</p>
+
+<table>
+  <thead><tr><th></th><th>Webhook bearer token</th><th>Kubernetes RBAC</th></tr></thead>
+  <tbody>
+    <tr><td>What it is</td><td>An application-level shared secret</td><td>Authorization of requests to the Kubernetes API server</td></tr>
+    <tr><td>Who checks it</td><td>The <code>git-push</code> EventSource pod, on each HTTP POST</td><td>kube-apiserver, on each API request</td></tr>
+    <tr><td>What it protects</td><td>Who may submit a build request over HTTP</td><td>What a ServiceAccount or user may do in the cluster</td></tr>
+    <tr><td>Enforced today?</td><td><span class="badge badge-green">Yes</span> (once Release 2 is live)</td><td><span class="badge badge-yellow">No</span> — see #144</td></tr>
+  </tbody>
+</table>
+
+<p>Release 1 did narrow the Sensor's RBAC. The ServiceAccount <code>argo-events-sensor-sa</code> now gets a Role in <code>argo-workflows</code> (<code>workflows</code>: create, get, list, watch; <code>workflowtemplates</code>: get, list, watch) and a ClusterRole for <code>clusterworkflowtemplates</code> (get, list, watch), replacing a <code>*</code> ClusterRole. But MicroK8s runs kube-apiserver with <code>--authorization-mode=AlwaysAllow</code> (the <code>rbac</code> addon is not enabled). Authentication still applies, but any authenticated principal, including every pod's ServiceAccount token, is allowed every action. So every Role and binding in the cluster, the narrowed Sensor RBAC included, has no effect today. That is why Release 1 also keeps the SA token out of the <code>image-build-push</code> user containers (<code>automountServiceAccountToken: false</code>): until RBAC is enforced that token is effectively cluster-admin.</p>
+
+<p>Once <a href="https://github.com/jconlon/ops-microk8s/issues/144">#144</a> enables RBAC (<code>--authorization-mode=Node,RBAC</code>):</p>
+<ul>
+  <li>The Sensor can only create and read Workflows in <code>argo-workflows</code> and read templates. A compromised Sensor pod could no longer read Secrets or touch other namespaces.</li>
+  <li>The <code>argo-workflow</code> executor token can be scoped to what Argo's own init/wait containers need, instead of being cluster-admin.</li>
+  <li>A pod compromised anywhere in the cluster no longer gets cluster-wide access to secrets such as <code>github-pat</code> and the Harbor robot credentials.</li>
+</ul>
+<p>The webhook token itself does not change when #144 lands: it stays an HTTP-level check in front of the Sensor.</p>
+
+<!-- ── Gaps ────────────────────────────────────────────────────────── -->
+<h2 id="gaps">Known gaps and residual risk</h2>
+
+<table>
+  <thead><tr><th>Issue</th><th>Gap</th><th>Effect today</th></tr></thead>
+  <tbody>
+    <tr>
+      <td><a href="https://github.com/jconlon/ops-microk8s/issues/147">#147</a></td>
+      <td>The EventBus is Kafka (topic <code>argo-events-default</code>). Neither Strimzi client listener has TLS, authentication or authorization: external <code>192.168.0.213:9094</code>, internal <code>kafka-kafka-bootstrap.kafka-system.svc.cluster.local:9092</code>.</td>
+      <td>Any LAN host or any pod can produce a forged event straight onto the EventBus, skipping the token. The Sensor allowlist still applies, so the impact equals that of a token holder. The EventBus stays on Kafka (no NATS); the fix is Kafka authn/ACLs.</td>
+    </tr>
+    <tr>
+      <td><a href="https://github.com/jconlon/ops-microk8s/issues/144">#144</a></td>
+      <td>RBAC is not enforced (<code>AlwaysAllow</code>).</td>
+      <td>Every ServiceAccount token is effectively cluster-admin. See <a href="#rbac">above</a>.</td>
+    </tr>
+    <tr>
+      <td><a href="https://github.com/jconlon/ops-microk8s/issues/145">#145</a></td>
+      <td>The Harbor CI robot can push to every project, and Harbor has no tag-immutability rules (not verified).</td>
+      <td>The image allowlist accepts any <code>registry.verticon.com/&lt;project&gt;/</code>, so a token holder (or #147 forger) can overwrite a mutable tag that a workload pulls.</td>
+    </tr>
+    <tr>
+      <td><a href="https://github.com/jconlon/ops-microk8s/issues/142">#142</a></td>
+      <td>Kaniko is archived upstream; the template is pinned to the last gcr release, <code>v1.24.0</code>.</td>
+      <td>No more security fixes for the builder until it is replaced.</td>
+    </tr>
+    <tr>
+      <td><a href="https://github.com/jconlon/ops-microk8s/issues/143">#143</a></td>
+      <td>freshrss-producer and freshrss-enricher-article fire the webhook from a native git <strong>pre-push</strong> hook.</td>
+      <td>The hook fires before the push lands, so the build can fail closed with "not reachable from any branch". Their <code>SPEC_MANIFEST</code> paths do not exist in the freshrss spec repo yet, so create-pr fails or does nothing.</td>
+    </tr>
+  </tbody>
+</table>
+
+<!-- ── Repos ───────────────────────────────────────────────────────── -->
+<h2 id="repos">Impact on other repos</h2>
+
+<p>All callers are local git hooks in project repos; nothing on GitHub calls the webhook. The canonical hook is <code>scripts/hooks/post-push</code> in the <strong>project-templates</strong> repo. The full replacement hook and its payload rules are in <code>scripts/hooks/README.md</code> in this repo.</p>
+
+<table>
+  <thead><tr><th>Repo</th><th>Hook file</th><th>Type / how it runs</th><th>What changes for the developer</th></tr></thead>
+  <tbody>
+    <tr>
+      <td>freshrss-streams</td>
+      <td><code>scripts/hooks/post-push</code></td>
+      <td>post-push, run by <code>just push</code> (<code>git push</code> then <code>bash scripts/hooks/post-push</code>)</td>
+      <td>Push with <code>just push</code>, and have the token file. The payload's <code>service</code> becomes <code>freshrss-streams-</code> (was <code>streams</code>); that only changes the Workflow's name prefix.</td>
+    </tr>
+    <tr>
+      <td>project-templates</td>
+      <td><code>scripts/hooks/post-push</code> on <code>main</code> and on every <code>template/*</code> branch</td>
+      <td>post-push; needs a <code>just push</code> recipe in the generated justfile</td>
+      <td>New repos are cloned from the <code>template/*</code> branches by <code>just create-project</code> in <code>~/git/freshrss/justfile</code>, so they inherit whatever hook those branches carry. Today's template hook sends no <code>commit</code> or <code>service</code>, so the Sensor drops its payloads. <code>create-project</code> also still copies the hook to <code>.git/hooks/post-push</code>, which git never runs (open follow-up).</td>
+    </tr>
+    <tr>
+      <td>freshrss-producer</td>
+      <td><code>scripts/hooks/pre-push</code>, copied to <code>.git/hooks/pre-push</code></td>
+      <td>native git pre-push (moves to post-push + <code>just push</code> under #143)</td>
+      <td>Needs the token file. Builds can race the push (see #143).</td>
+    </tr>
+    <tr>
+      <td>freshrss-enricher-article</td>
+      <td><code>scripts/hooks/pre-push</code>, copied to <code>.git/hooks/pre-push</code></td>
+      <td>native git pre-push (moves to post-push + <code>just push</code> under #143)</td>
+      <td>Needs the token file. Builds can race the push (see #143).</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="callout callout-warn">
+  <strong>Git has no native post-push hook.</strong> Git never runs <code>.git/hooks/post-push</code>. A plain <code>git push</code> does not trigger CI; only <code>just push</code> (or a native pre-push hook, in the two repos above) does.
+</div>
+
+<h3>What every caller needs</h3>
+<ul>
+  <li><strong>The token:</strong> the file <code>~/.config/verticon/argo-events-token</code> (mode 600), or env <code>ARGO_EVENTS_TOKEN</code>.</li>
+  <li><strong>HTTPS only:</strong> <code>https://events.verticon.com/push</code>. The old <code>http://192.168.0.221:12000/push</code> no longer exists.</li>
+  <li><strong>All six payload fields, each passing the Sensor allowlist</strong> (<code>argo-events-gitops/resources/sensors/git-push-sensor.yaml</code>):</li>
+</ul>
+
+<table>
+  <thead><tr><th>Field</th><th>Rule, in plain words</th></tr></thead>
+  <tbody>
+    <tr><td><code>repo</code></td><td>An HTTPS GitHub URL under <code>https://github.com/jconlon/</code>, one path segment (letters, digits, <code>.</code> <code>_</code> <code>-</code>; a <code>.git</code> suffix is fine). SSH remotes (<code>git@github.com:…</code>) are dropped.</td></tr>
+    <tr><td><code>commit</code></td><td>A full 40-character lowercase hex SHA. The build also requires it to be reachable from a branch of <code>repo</code>, so PR-only, fork and unpushed commits fail.</td></tr>
+    <tr><td><code>image</code></td><td><code>registry.verticon.com/&lt;project&gt;/&lt;name&gt;:&lt;tag&gt;</code>; any Harbor project; lowercase repository path; tag up to 128 characters.</td></tr>
+    <tr><td><code>service</code></td><td>A lowercase DNS label of 1–41 characters (letters, digits, <code>-</code>; a trailing <code>-</code> is fine). It becomes the Workflow's <code>generateName</code>.</td></tr>
+    <tr><td><code>spec-repo-url</code></td><td>Same rule as <code>repo</code>, or empty (build only, no PR).</td></tr>
+    <tr><td><code>spec-manifest</code></td><td>A relative path to a <code>.yaml</code>/<code>.yml</code> file, no segment starting with <code>.</code> (so no <code>..</code>), or empty.</td></tr>
+  </tbody>
+</table>
+
+<h3>Reading the response</h3>
+<table>
+  <thead><tr><th>Result</th><th>Meaning</th></tr></thead>
+  <tbody>
+    <tr><td><code>401</code></td><td>Token missing or wrong. Nothing was created. Check the token file (or <code>ARGO_EVENTS_TOKEN</code>) and whether a rotation happened.</td></tr>
+    <tr><td><code>200</code> and a Workflow appears</td><td>Accepted and built.</td></tr>
+    <tr><td><code>200</code> but no Workflow</td><td>The Sensor allowlist dropped the payload. Check each field against the table above. The hook pre-checks the fields with the same regexes and prints a "skipped" message instead of sending a payload that would be dropped.</td></tr>
+    <tr><td><code>404</code></td><td>Wrong path or method; only <code>POST /push</code> is routed.</td></tr>
+    <tr><td><code>000</code></td><td>No connection (DNS, gateway down, or the 5 s connect / 15 s total timeout).</td></tr>
+  </tbody>
+</table>
+<p>Hooks exit 0 on every path, so a CI problem never fails the push. Watch the hook's output.</p>
+
+<!-- ── Status ──────────────────────────────────────────────────────── -->
+<h2 id="status">Rollout status (2026-12-04)</h2>
+
+<table>
+  <thead><tr><th>Item</th><th>Status</th></tr></thead>
+  <tbody>
+    <tr><td>Release 1 (<code>e352028</code>)</td><td><span class="badge badge-green">Pushed</span></td></tr>
+    <tr><td>Release 2 (<code>4603e1d</code>)</td><td><span class="badge badge-yellow">Committed locally, not pushed</span></td></tr>
+    <tr><td>GSM secret (U1)</td><td><span class="badge badge-green">Created</span> (by hand, not with <code>openssl rand -hex 32</code>)</td></tr>
+    <tr><td>Workstation token file</td><td><span class="badge badge-green">Created</span> with the client-copy command; <code>cmp</code> against the K8s Secret gives <code>MATCH</code>; mode <code>600</code></td></tr>
+    <tr><td>freshrss-streams hook</td><td><span class="badge badge-yellow">Committed locally (<code>192388f</code>), not pushed</span></td></tr>
+    <tr><td>project-templates hook + <code>just push</code> recipe</td><td><span class="badge badge-orange">Not updated</span> — uncommitted local changes in the repo block it</td></tr>
+    <tr><td>freshrss-producer hook</td><td><span class="badge badge-orange">Not updated</span> — uncommitted local changes in the repo block it</td></tr>
+    <tr><td>freshrss-enricher-article hook</td><td><span class="badge badge-orange">Not updated</span> — uncommitted local changes in the repo block it</td></tr>
+  </tbody>
+</table>
+<p>Until Release 2 is pushed, the webhook still accepts unauthenticated requests through kgateway and <code>192.168.0.221</code>. After it is pushed, any hook without a token gets 401.</p>
+
+<!-- ── Troubleshooting ─────────────────────────────────────────────── -->
+<h2 id="troubleshooting">Troubleshooting</h2>
+
+<pre># Resource status (EventBus, EventSource, Sensor)
+kubectl get eventbus,eventsource,sensor -n argo-events
+
+# EventSource pod: Running, not stuck in ContainerCreating (missing Secret)
+kubectl get pods -n argo-events -l eventsource-name=git-push
+
+# EventSource and Sensor logs (Sensor logs show dropped events and argo submit output)
+kubectl logs -n argo-events -l eventsource-name=git-push
+kubectl logs -n argo-events -l sensor-name=git-push
+
+# Did a Workflow appear?
+argo list -n argo-workflows
+
+# Token present in the cluster (byte count only: non-zero, at least 16; 64 only for an openssl rand -hex 32 token)
+kubectl get secret git-push-webhook-token -n argo-events -o jsonpath='{.data.token}' | base64 -d | wc -c
+
+# Workstation file matches the Secret (prints only MATCH or DIFFER) and has mode 600
+cmp -s &lt;(kubectl get secret git-push-webhook-token -n argo-events -o jsonpath='{.data.token}' | base64 -d) ~/.config/verticon/argo-events-token &amp;&amp; echo MATCH || echo DIFFER
+stat -c %a ~/.config/verticon/argo-events-token
+
+# Auth enforced: a POST without a token must return 401
+curl -s -o /dev/null -w '%{http_code}\n' -X POST https://events.verticon.com/push \
+  -H 'Content-Type: application/json' -d '{}'
+
+# Full suites (the argo-events suite covers 401 rejects and allowlist rejects)
+just test-suite argo-events
+just test-suite kgateway
+just test-suite argo-workflows</pre>
+
+<p>To send a test payload with the token, use the manual test in <code>scripts/hooks/README.md</code>. It is not a dry run: a payload that passes the allowlist creates a real Workflow.</p>
+
+<p>Sources: <code>docs/plans/2026-12-03-git-push-webhook-hardening.md</code>, <code>argo-events-gitops/resources/</code>, <code>kgateway-gitops/resources/httproutes/events-httproute.yaml</code>, <code>argo-workflows-gitops/templates/image-build-push.yaml</code>, <code>teller/.teller-argo-events.yml</code>, <code>scripts/hooks/README.md</code>.</p>
+
+<hr>
+<p style="font-size:0.82rem; color:var(--muted);">
+  <a href="index.html">← ops-microk8s docs</a>
+</p>
+
+</div>
+</body>
+</html>

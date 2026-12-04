@@ -628,7 +628,7 @@ The Argo Events WebhookEventSource is exposed at https://events.verticon.com/pus
 
 **Payload**: the `git-push` Sensor triggers the `image-build-push` ClusterWorkflowTemplate only when all six fields pass its allowlist (issue #141). Any other payload is dropped silently: the webhook still returns HTTP 200.
 
-**Auth** (#141 Release 2): every HTTP POST needs `Authorization: Bearer <token>`; without a valid token the EventSource returns **401** and nothing reaches the Sensor. This holds for every HTTP path, in-cluster callers included (the check runs in the EventSource pod). It does not cover the EventBus: it is Kafka (topic `argo-events-default`), and the Strimzi external listener `192.168.0.213:9094` has no TLS, authn or authz, so anyone on the LAN or any pod can produce a forged event the Sensor acts on without a token (its allowlist still applies). That is tracked in [#147](https://github.com/jconlon/ops-microk8s/issues/147); the EventBus stays on Kafka. The token lives in GSM (`argo-events-git-push-webhook-token`; generate values with `openssl rand -hex 32` so they have no internal CR/LF) and in the K8s Secret `argo-events/git-push-webhook-token` (key `token`). Callers read it from `~/.config/verticon/argo-events-token` (mode 600); env `ARGO_EVENTS_TOKEN` overrides it for CI or one-offs. They pass the header to curl on stdin (`-H @-`) so it never appears in argv.
+**Auth** (#141 Release 2): every HTTP POST needs `Authorization: Bearer <token>`; without a valid token the EventSource returns **401** and nothing reaches the Sensor. This holds for every HTTP path, in-cluster callers included (the check runs in the EventSource pod). It does not cover the EventBus: it is Kafka (topic `argo-events-default`), and the Strimzi external listener `192.168.0.213:9094` has no TLS, authn or authz, so anyone on the LAN or any pod can produce a forged event the Sensor acts on without a token (its allowlist still applies). That is tracked in [#147](https://github.com/jconlon/ops-microk8s/issues/147); the EventBus stays on Kafka. The token lives in GSM (`argo-events-git-push-webhook-token`; recommended generator `openssl rand -hex 32`: hex has no shell-special characters or internal CR/LF; the current version was made by hand, so its length is not 64) and in the K8s Secret `argo-events/git-push-webhook-token` (key `token`). Callers read it from `~/.config/verticon/argo-events-token` (mode 600); env `ARGO_EVENTS_TOKEN` overrides it for CI or one-offs. They pass the header to curl on stdin (`-H @-`) so it never appears in argv.
 
 The Secret **must exist before** the EventSource `authSecret` change is pushed. `authSecret` is a non-optional Secret volume and the Deployment uses RollingUpdate (1 replica, maxUnavailable 0): if the Secret is missing, the new pod hangs in ContainerCreating and the old, unauthenticated pod keeps serving. Auth is then silently not enforced; nothing visibly breaks.
 
@@ -641,7 +641,8 @@ teller run --config teller/.teller-argo-events.yml -- bash -c '
     --dry-run=client -o yaml | kubectl apply --server-side -f -
 '
 
-# Verify: prints only the byte count (64 for a `openssl rand -hex 32` value)
+# Verify: prints only the byte count (non-zero, at least 16; 64 only for an
+# `openssl rand -hex 32` value)
 kubectl get secret git-push-webhook-token -n argo-events -o jsonpath='{.data.token}' | base64 -d | wc -c
 ```
 

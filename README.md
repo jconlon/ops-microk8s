@@ -403,6 +403,8 @@ argo submit -n argo-workflows \
 
 Any Dockerfile in this repo (or any other repo) can be built and pushed using the ClusterWorkflowTemplate. Place the Dockerfile in a subdirectory and submit with the appropriate `context` parameter. No local Docker daemon required — Kaniko runs inside the cluster.
 
+Builds are also triggered on `git push` via the Argo Events webhook at https://events.verticon.com/push (`git-push` Sensor → `image-build-push`), which requires a bearer token — see [CI Webhook Authentication](docs/ci-webhook-auth.html).
+
 ### just recipes
 
 ```bash
@@ -795,7 +797,7 @@ Caddy no longer fronts any cluster service — it's kept running only for mullet
 | Loki           | https://loki.verticon.com          |
 | Harbor (registry) | https://registry.verticon.com   |
 | Argo Workflows | https://workflows.verticon.com     |
-| Argo Events    | https://events.verticon.com/push — git-push webhook, `Authorization: Bearer <token>` required (401 without; #141); payload, token and hook: `scripts/hooks/README.md` |
+| Argo Events    | https://events.verticon.com/push — git-push webhook, `Authorization: Bearer <token>` required (401 without; #141); payload, token and hook: `scripts/hooks/README.md`; why and token lifecycle: [CI Webhook Authentication](docs/ci-webhook-auth.html) |
 | ArgoCD         | https://argocd.verticon.com        |
 | FreshRSS       | https://freshrss.verticon.com      |
 | Wallabag       | https://wallabag.verticon.com      |

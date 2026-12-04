@@ -210,6 +210,10 @@ notifications-docs:
 vllm-docs:
     xdg-open docs/vllm.html
 
+# Open the CI webhook authentication reference in a browser
+ci-webhook-auth-docs:
+    xdg-open docs/ci-webhook-auth.html
+
 # ── Backups ───────────────────────────────────────────────────────────────────
 
 # Show restic backup timer status and latest snapshots

@@ -46,9 +46,14 @@ can therefore produce a forged event that the Sensor acts on without a token
 [#147](https://github.com/jconlon/ops-microk8s/issues/147); the EventBus stays
 on Kafka.
 
+Background, threat model, token lifecycle and per-repo impact:
+[`docs/ci-webhook-auth.html`](../../docs/ci-webhook-auth.html).
+
 - **Source of truth:** Google Secret Manager secret
-  `argo-events-git-push-webhook-token` (generate values with
-  `openssl rand -hex 32`, so there is no internal CR/LF). In the cluster it is
+  `argo-events-git-push-webhook-token` (recommended generator:
+  `openssl rand -hex 32`, whose hex output has no shell-special characters and
+  no internal CR/LF; the current version was made by hand, so do not expect a
+  64-byte length). In the cluster it is
   the Secret `argo-events/git-push-webhook-token` (key `token`), created with
   `teller/.teller-argo-events.yml` (command in that file and in
   `scripts/README.md`).
