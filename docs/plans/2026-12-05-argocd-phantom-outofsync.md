@@ -54,4 +54,16 @@ Both apps report Synced/Healthy, with no ghost entries, and with no change to ho
 - [x] coder round 2 (2026-12-05): A1 comment corrected (pin needed through v25.x; remove on chart v26+, whose template omits an empty name and where a set name selects a custom ConfigMap); dropped the redundant `default: all-disabled` (chart default still renders it; offline v24.9.2 render of the ClusterPolicy `.spec` is byte-identical, key-sorted, to live); removed a double blank line; A2 comment now says remove on Strimzi chart 1.3.0+, see #83; acceptance criteria reworded and the Phase 2 jq-timeout check added. `just lint-yaml` clean, server dry-run OK.
 - [x] documenter (2026-12-05): CLAUDE.md Troubleshooting gains "ArgoCD app OutOfSync but Healthy with an empty or near-empty diff" (cause, diagnosis, fix pattern, the two #83 workarounds and their removal triggers); no other doc mentioned OutOfSync or #83.
 - [x] release Phase 1 (commit) — `2abc5cb` (local, not pushed)
-- [ ] user gate → release Phase 2 (push + verify)
+- [x] user gate → release Phase 2 (push + verify), 2026-12-05. Results:
+  - Push: `6439378..ac245ab` (includes `2abc5cb` fix). A hard refresh of `gpu-operator`, `kafka-apps` and
+    `strimzi-kafka-operator` was used. All three are Synced/Healthy at `ac245ab`, with no out-of-sync resources and no conditions.
+  - `argocd app diff strimzi-kafka-operator --exit-code`: rc 0.
+  - Application-controller log since the push (23:15 UTC onward): no `JQ patch execution timed out`.
+  - ClusterPolicy `cluster-policy`: generation 1 (unchanged), `config.name` `default-mig-parted-config`.
+  - Kafka CRD `kafkas.kafka.strimzi.io` UID unchanged (`4ca0401c-92fc-446f-a560-5d92566f4b5d`). Kafka CR `kafka-system/kafka` present (4.3.1).
+  - gpu-operator pods: restart counts identical to the pre-push baseline, no new pods. Whale `nvidia.com/gpu` allocatable is 1.
+  - Self-heal partial syncs over the 28 minutes after the push: 0 for `gpu-operator`, 0 for `strimzi-kafka-operator`.
+    Pre-push rate for comparison: 21 and 20 in the 6 hours before the fix.
+  - Tests: `just test-suite gpu` PASS 1/1, `vllm` PASS 1/1, `kafka` PASS 1/1, `kafka-connect` PASS 1/1. `just test` PASS 18/18.
+    `just pods-unhealthy`: no unhealthy pods.
+  - Pending user check: the strimzi-kafka-operator Health badge in the ArgoCD web UI is no longer "Unknown".
