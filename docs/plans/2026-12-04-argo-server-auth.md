@@ -48,3 +48,21 @@ argo-server is reachable only through kgateway (`https://workflows.verticon.com`
   - just test-suite argo-workflows, kgateway, argo-events: PASS. just test-build-e2e: exit 0 (image verified in
     Harbor; PR #153 created and closed by the recipe's own cleanup). just pods-unhealthy: clean.
   - Leftovers: none from these tests. Pre-existing workflow freshrss-streams-bd995 (Succeeded, 5h old) is outside this work.
+- [x] coder fix (2026-12-05, uncommitted): `ops argo token` put nothing usable on the clipboard. On GNOME/Wayland
+  (XWayland) xclip `-loops 1` exited about 8 ms after it started, before any paste: the clipboard bridge used up the single loop.
+  Dropped `-loops 1` (xclip serves every paste until replaced). A detached `ops argo clipboard-clear` job
+  empties the clipboard after 60 s if its SHA-256 still matches the token (hash passed through the environment, not argv).
+  Docs updated (CLAUDE.md, README.md, scripts/README.md, docs/cluster.html).
+- [x] coder round 2 (2026-12-05, uncommitted): review/audit non-blocking findings. `ops argo token` checks
+  xclip and setsid before reading the Secret; if the clear job cannot be started it clears the clipboard and fails.
+  A new run stops any earlier clear job (pkill -u $USER), so the newest 60 s apply. clipboard-clear parses the
+  delay defensively (bad value -> 60, minimum 1) and clears blind if `xclip -o` fails. xclip `-sensitive` skipped:
+  the devbox xclip 0.13 rejects it. Clipboard-history caveat added to CLAUDE.md and docs/cluster.html;
+  clipboard-clear listed as internal in scripts/README.md.
+- [x] coder round 3 (2026-12-05, uncommitted): `setsid -f` returns before the job starts, so `ops argo token` now
+  waits up to 2 s for the clear job to create an empty marker file (`$XDG_RUNTIME_DIR/ops-argo-clip-<uuid>.ready`,
+  path passed through the environment; no token in it). No marker (nu could not start, a scripts/*.nu file does not
+  parse, setsid failed) -> the clipboard is cleared and the command fails. A failed copy clears the clipboard blind
+  and fails. pkill/pgrep use the numeric uid (`id -u`), not $USER. The clear job gets an empty stdin pipe.
+  README.md notes that a new run stops the earlier clear job. Every xclip write now sends its output to /dev/null:
+  the forked xclip kept nu's stdout/stderr open, so `ops argo token | ...` hung until the clipboard was replaced.

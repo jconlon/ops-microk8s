@@ -211,7 +211,8 @@ Argo Workflows UI/API commands (issue #152). argo-server runs with `--auth-mode=
 
 | Command | Description |
 |---|---|
-| `ops argo token` | Copy `Bearer <token>` for the `argo-ui` ServiceAccount (Secret `argo-workflows/argo-ui.service-account-token`) to the clipboard. Serves a single paste (xclip `-loops 1`); the token is never printed |
+| `ops argo token` | Copy `Bearer <token>` for the `argo-ui` ServiceAccount (Secret `argo-workflows/argo-ui.service-account-token`) to the clipboard. The clipboard is cleared after 60 s if it still holds the token (no xclip `-loops 1`: the GNOME/Wayland clipboard bridge used up the single loop at once); the token is never printed |
+| `ops argo clipboard-clear` | Internal — started detached by `ops argo token`; not run by hand. After the wait it clears the clipboard if it still holds the token (or cannot be read) |
 
 ```bash
 ops argo token      # just argo-token — then paste into the UI login box

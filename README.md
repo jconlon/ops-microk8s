@@ -363,7 +363,7 @@ Every UI/API request needs `Authorization: Bearer <K8s token>`. To log in:
 ops argo token     # or: just argo-token
 ```
 
-This copies `Bearer <token>` to the clipboard for a single paste (xclip `-loops 1`) and never prints it. Paste it into the token box on the UI login page; run it again if you need a second paste.
+This copies `Bearer <token>` to the clipboard with xclip and never prints it. Paste it into the token box on the UI login page. After 60 s a detached job clears the clipboard if it still holds the token (compared by SHA-256 hash); a new run stops the earlier clear job, so its own 60 s apply. If the clear job cannot be started, or the copy fails, the command clears the clipboard again and fails. Clipboard history managers may keep their own copy. xclip does not use `-loops 1`: on GNOME/Wayland the XWayland clipboard bridge used up the single loop at once, so nothing could be pasted.
 
 - **Token source**: Secret `argo-workflows/argo-ui.service-account-token` of the dedicated ServiceAccount `argo-ui` (`argo-workflows-gitops/templates/argo-ui-token.yaml`). Kubernetes fills in the token and ArgoCD manages the Secret; it is not in GSM or teller.
 - **Rotate**: `kubectl delete secret argo-ui.service-account-token -n argo-workflows`. ArgoCD recreates it with a new token and the old one stops working. Run `ops argo token` again and log in again.
