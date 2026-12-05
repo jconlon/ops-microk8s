@@ -169,7 +169,7 @@
 <div class="callout callout-tip">
   <strong>Update (issue #108):</strong> the migration from one-MetalLB-IP-per-service + Caddy to a
   single shared <strong>kgateway</strong> (Gateway API) IP is complete — 15 services migrated off
-  Caddy plus vLLM added net-new, 16 total. Caddy on mullet no longer fronts any cluster service —
+  Caddy plus vLLM and Jellyfin added net-new, 17 total. Caddy on mullet no longer fronts any cluster service —
   it now only serves its own static-file sites (<code>mullet.verticon.com</code>/<code>.lab</code>).
   Those are intentionally out of scope, not pending: they don't use a MetalLB IP, aren't part of
   the IP-exhaustion problem this migration solved, and moving plain static files to kgateway would
@@ -259,11 +259,27 @@ Static files on mullet's local disk (no Kubernetes involved at all)
 <p>
   <a href="https://kgateway.dev">kgateway</a> (CNCF sandbox, Envoy-based, formerly Gloo Gateway) runs
   in the <code>kgateway-system</code> namespace. A single <code>Gateway</code> resource
-  (<code>cluster-gateway</code>) holds one shared HTTP listener (port 80, not used for ACME; only
-  <code>workflows.verticon.com</code> has a route on it — a 301 → HTTPS redirect, <a href="https://github.com/jconlon/ops-microk8s/issues/152">#152</a> — so
-  every other hostname still gets a 404 on plain HTTP, a gateway-wide follow-up) plus one HTTPS listener <strong>per migrated hostname</strong> (SNI-routed, each with its
+  (<code>cluster-gateway</code>) holds one shared HTTP listener (port 80, not used for ACME) plus one HTTPS listener <strong>per migrated hostname</strong> (SNI-routed, each with its
   own <code>tls.certificateRefs</code>). One <code>HTTPRoute</code> per service attaches to the
   matching listener and routes to that service's backend <code>Service</code>.
+</p>
+<p>
+  <strong>HTTP → HTTPS and HSTS (<a href="https://github.com/jconlon/ops-microk8s/issues/154">#154</a>).</strong>
+  One catch-all <code>HTTPRoute</code>, <code>http-to-https-redirect</code> in <code>kgateway-system</code>
+  (<code>hostnames: ["*.verticon.com"]</code>), is the only route on the port-80 <code>http</code> listener: every
+  <code>http://&lt;host&gt;.verticon.com/&lt;path&gt;?&lt;query&gt;</code> gets a 301 to the same <code>https://</code> URL.
+  Port-80 traffic never reaches a backend; a Host outside <code>*.verticon.com</code>, or the bare IP, gets 404 (any
+  <code>*.verticon.com</code> name is redirected, even one with no HTTPS listener). A new host needs no redirect
+  route of its own. The listener has <code>allowedRoutes.namespaces.from: Same</code>, so only
+  <code>kgateway-system</code> routes can attach to port 80, and every service route must set
+  <code>sectionName: https-&lt;svc&gt;</code>. Every HTTPS route sets
+  <code>Strict-Transport-Security: max-age=31536000</code> (no includeSubDomains, no preload) with a
+  <code>ResponseHeaderModifier</code>; its <code>set</code> replaces any HSTS header the backend sends (Kafka UI's
+  had includeSubDomains). Grafana <code>root_url</code> and Prometheus/Alertmanager <code>externalUrl</code> use https.
+  <code>just test-suite kgateway</code> checks the 301 and the HSTS header on every Gateway HTTPS hostname.
+  <strong>Caveat:</strong> with HSTS, a failed cert renewal is a hard browser error with no click-through for up to a
+  year; to undo, send <code>max-age=0</code>. Cert-expiry alerting is follow-up
+  <a href="https://github.com/jconlon/ops-microk8s/issues/159">#159</a>.
 </p>
 <p>
   <strong>cert-manager</strong> (<code>cert-manager</code> namespace) issues the certificates: a
@@ -435,7 +451,7 @@ listener, etc.), or an HTTP(S) service that for some reason still needs the old 
     <tr><td><code>grafana.verticon.com</code></td><td>Grafana</td></tr>
     <tr><td><code>loki.verticon.com</code></td><td>Loki gateway</td></tr>
     <tr><td><code>registry.verticon.com</code></td><td>Harbor</td></tr>
-    <tr><td><code>workflows.verticon.com</code></td><td>Argo Workflows (bearer token required — <code>ops argo token</code>; <code>http://</code> redirects to HTTPS; <a href="https://github.com/jconlon/ops-microk8s/issues/152">#152</a>)</td></tr>
+    <tr><td><code>workflows.verticon.com</code></td><td>Argo Workflows (bearer token required — <code>ops argo token</code>; <a href="https://github.com/jconlon/ops-microk8s/issues/152">#152</a>)</td></tr>
     <tr><td><code>events.verticon.com</code></td><td>Argo Events webhook (<code>POST /push</code> only; bearer token required, #141 — see <a href="ci-webhook-auth.html">CI Webhook Authentication</a>)</td></tr>
     <tr><td><code>argocd.verticon.com</code></td><td>ArgoCD</td></tr>
     <tr><td><code>freshrss.verticon.com</code></td><td>FreshRSS</td></tr>
@@ -445,6 +461,7 @@ listener, etc.), or an HTTP(S) service that for some reason still needs the old 
     <tr><td><code>s3.verticon.com</code></td><td>Ceph RGW / S3</td></tr>
     <tr><td><code>schema-registry.verticon.com</code></td><td>Apicurio Registry</td></tr>
     <tr><td><code>vllm.verticon.com</code></td><td>vLLM (OpenAI-compatible API) — net-new, never had a Caddy entry</td></tr>
+    <tr><td><code>jellyfin.verticon.com</code></td><td>Jellyfin media server — net-new (#116), never had a Caddy entry</td></tr>
   </tbody>
 </table>
 

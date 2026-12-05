@@ -55,7 +55,7 @@ prometheus:
     ruleSelectorNilUsesHelmValues: false
 
     # External URL configuration for LoadBalancer access
-    externalUrl: "http://prometheus.verticon.com"
+    externalUrl: "https://prometheus.verticon.com"
 
   # Prometheus service configuration for MetalLB
   service:

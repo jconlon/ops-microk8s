@@ -43,7 +43,7 @@ prometheus:
         release: prometheus-stack
 
     # External URL configuration for LoadBalancer access
-    externalUrl: "http://prometheus.verticon.com"
+    externalUrl: "https://prometheus.verticon.com"
 
   # Prometheus service configuration for MetalLB
   service:
@@ -89,7 +89,7 @@ grafana:
   # Grafana configuration
   grafana.ini:
     server:
-      root_url: "http://grafana.verticon.com/"
+      root_url: "https://grafana.verticon.com/"
       serve_from_sub_path: false
       domain: "grafana.verticon.com"
     security:
@@ -135,7 +135,7 @@ alertmanager:
         memory: 64Mi
 
     # External URL configuration for LoadBalancer access
-    externalUrl: "http://alertmanager.verticon.com"
+    externalUrl: "https://alertmanager.verticon.com"
 
   # Alertmanager service configuration for MetalLB
   service:

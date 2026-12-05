@@ -24,3 +24,12 @@ spec:
           kind: Service
           group: ""
           weight: 1
+      # HSTS (issue #154, same as workflows #152): browsers stay on HTTPS for
+      # this host for a year. No includeSubDomains/preload: this route only
+      # speaks for its own hostname.
+      filters:
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            set:
+              - name: Strict-Transport-Security
+                value: "max-age=31536000"

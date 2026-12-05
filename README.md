@@ -355,7 +355,7 @@ kubectl create secret generic harbor-s3-credentials \
 
 ### Logging in to the UI (issue #152)
 
-argo-server's Service `argo-workflows-server` is ClusterIP and runs with `--auth-mode=client`. The only way in is https://workflows.verticon.com through kgateway. The old plain-HTTP LoadBalancer `192.168.0.209:2746` (and NodePort 32056 on every node) is gone, and `.209` is free in the MetalLB pool. `http://workflows.verticon.com` redirects (301) to HTTPS, and responses carry an HSTS header.
+argo-server's Service `argo-workflows-server` is ClusterIP and runs with `--auth-mode=client`. The only way in is https://workflows.verticon.com through kgateway. The old plain-HTTP LoadBalancer `192.168.0.209:2746` (and NodePort 32056 on every node) is gone, and `.209` is free in the MetalLB pool. `http://workflows.verticon.com` redirects (301) to HTTPS, and responses carry an HSTS header — as on every kgateway host (#154).
 
 Every UI/API request needs `Authorization: Bearer <K8s token>`. To log in:
 
@@ -796,13 +796,21 @@ ops-microk8s/
        - backendRefs:
            - name: <backend-service-name>
              port: <backend-service-port>
+         filters:
+           - type: ResponseHeaderModifier
+             responseHeaderModifier:
+               set:
+                 - name: Strict-Transport-Security
+                   value: "max-age=31536000"
    ```
+   `sectionName: https-<service>` is required: a route without it would also try to attach to the port-80 `http` listener, which only accepts routes from `kgateway-system`. The HSTS filter (#154) is required on every HTTPS route — `just test-suite kgateway` checks it on every Gateway HTTPS hostname. No redirect route is needed: the catch-all `http-to-https-redirect` already covers the new host.
 4. **Add a Cloudflare A record** pointing at `192.168.0.224` (DNS only, not proxied) — same as before, just a different target IP.
 5. Commit and push — ArgoCD auto-syncs `kgateway-resources-app` and `cert-manager-resources-app` (both watch subdirectories, `directory.recurse: true` required). Verify: `kubectl get httproute,certificate -A` and `curl --resolve <service>.verticon.com:443:192.168.0.224 https://<service>.verticon.com/`.
 
 Gotchas (the first and last were found the hard way during the migration — see the plan doc's Task 5 guidance):
 - kgateway routes HTTPS listeners by **TLS SNI**, not just the HTTP `Host` header — `curl -H "Host: ..."` against the raw Gateway IP gets a TLS-level connection reset; use `--resolve <host>:443:192.168.0.224` instead.
-- The shared port-80 `http` listener has only one route: `workflows-http-redirect` (301 → HTTPS for `workflows.verticon.com`, #152). Every other hostname gets a 404 on plain HTTP rather than a redirect — a gateway-wide follow-up. For a new service that needs the redirect, copy `kgateway-gitops/resources/httproutes/workflows-http-redirect-httproute.yaml`.
+- The shared port-80 `http` listener has one route: the catch-all `http-to-https-redirect` in `kgateway-system` (`hostnames: ["*.verticon.com"]`, #154), which sends every `http://<host>.verticon.com/<path>?<query>` a 301 to the same `https://` URL. Port-80 traffic never reaches a backend; a Host outside `*.verticon.com`, or the bare IP, gets 404 (any `*.verticon.com` name is redirected, even one with no HTTPS listener). The listener has `allowedRoutes.namespaces.from: Same`, so routes from other namespaces cannot attach to port 80.
+- HSTS (`max-age=31536000`, no includeSubDomains/preload) means a failed cert renewal becomes a hard browser error with no click-through, for up to a year. To undo HSTS for a host, have its route send `max-age=0` for a while before removing the filter. Cert-expiry alerting is follow-up [#159](https://github.com/jconlon/ops-microk8s/issues/159).
 - This machine's local DNS resolver caches the old A record for its TTL after a Cloudflare change — a `curl`/`dig` run here right after a cutover may show a stale answer for up to ~1-2 minutes. Public resolvers (`dig @1.1.1.1`) reflect the change immediately; real end users are unaffected since their own resolvers aren't warmed with the stale answer.
 
 ### For a non-HTTP(S) / raw TCP service
@@ -823,7 +831,7 @@ Caddy no longer fronts any cluster service — it's kept running only for mullet
 | Grafana        | https://grafana.verticon.com       |
 | Loki           | https://loki.verticon.com          |
 | Harbor (registry) | https://registry.verticon.com   |
-| Argo Workflows | https://workflows.verticon.com — UI/API need a bearer token from `ops argo token` (#152); `http://` redirects to HTTPS |
+| Argo Workflows | https://workflows.verticon.com — UI/API need a bearer token from `ops argo token` (#152); `http://` redirects to HTTPS (every kgateway host does, #154) |
 | Argo Events    | https://events.verticon.com/push — git-push webhook, `Authorization: Bearer <token>` required (401 without; #141); payload, token and hook: `scripts/hooks/README.md`; why and token lifecycle: [CI Webhook Authentication](docs/ci-webhook-auth.html) |
 | ArgoCD         | https://argocd.verticon.com        |
 | FreshRSS       | https://freshrss.verticon.com      |
@@ -833,6 +841,7 @@ Caddy no longer fronts any cluster service — it's kept running only for mullet
 | Ceph RGW (S3)  | https://s3.verticon.com            |
 | Apicurio (schema-registry) | https://schema-registry.verticon.com |
 | vLLM (OpenAI API) | https://vllm.verticon.com — net-new, never had a Caddy entry |
+| Jellyfin | https://jellyfin.verticon.com — media server, net-new (#116), never had a Caddy entry |
 
 **Via Caddy on mullet** (mullet's own static sites — intentionally out of scope, not a cluster service):
 

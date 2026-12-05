@@ -304,43 +304,6 @@ spec:
               [ "$STATUS" = "200" ] || [ "$STATUS" = "302" ] || \
                 { echo "Expected 200/302, got: $STATUS"; exit 1; }
               echo "Argo Workflows reachable via Gateway: $STATUS"
-    - name: workflows-http-redirects-to-https
-      # Issue #152: the UI keeps "Bearer <token>" in a cookie, so plain HTTP
-      # must redirect to HTTPS (HTTPRoute workflows-http-redirect on the
-      # Gateway's port-80 listener) instead of 404ing.
-      try:
-        - assert:
-            resource:
-              apiVersion: gateway.networking.k8s.io/v1
-              kind: HTTPRoute
-              metadata:
-                name: workflows-http-redirect
-                namespace: argo-workflows
-              status:
-                (parents[0].conditions[?type == 'Accepted'].status | [0]): "True"
-        - script:
-            timeout: 30s
-            content: |
-              OUT=$(curl -s -o /dev/null -m10 -w "%{http_code} %{redirect_url}" \
-                --resolve workflows.verticon.com:80:192.168.0.224 \
-                http://workflows.verticon.com/workflows)
-              case "$OUT" in
-                "301 https://workflows.verticon.com/workflows") echo "HTTP redirects to HTTPS: $OUT" ;;
-                *) echo "Expected '301 https://workflows.verticon.com/workflows', got: $OUT"; exit 1 ;;
-              esac
-    - name: workflows-hsts-header
-      # Issue #152: ResponseHeaderModifier on the workflows HTTPRoute sets HSTS.
-      try:
-        - script:
-            timeout: 30s
-            content: |
-              HSTS=$(curl -s -o /dev/null -m10 -D - \
-                --resolve workflows.verticon.com:443:192.168.0.224 \
-                https://workflows.verticon.com/ | tr -d '\r' \
-                | grep -i '^strict-transport-security:')
-              echo "$HSTS" | grep -qi 'max-age=31536000' \
-                || { echo "Strict-Transport-Security max-age=31536000 missing, got: '$HSTS'"; exit 1; }
-              echo "HSTS present: $HSTS"
     - name: events-certificate-ready
       try:
         - assert:
@@ -650,3 +613,121 @@ spec:
               [ "$STATUS" = "200" ] || \
                 { echo "Expected 200, got: $STATUS"; exit 1; }
               echo "vLLM reachable via Gateway: $STATUS"
+    # --- Gateway-wide HTTP → HTTPS redirect and HSTS (issue #154) ---
+    # The host list is read from the live Gateway: every HTTPS listener's
+    # hostname on cluster-gateway. A new hostname is covered automatically.
+    # Each script fails if that list comes back empty.
+    - name: http-redirect-route-accepted
+      # One catch-all HTTPRoute on the port-80 `http` listener replaced the
+      # workflows-only redirect from #152.
+      try:
+        - assert:
+            resource:
+              apiVersion: gateway.networking.k8s.io/v1
+              kind: HTTPRoute
+              metadata:
+                name: http-to-https-redirect
+                namespace: kgateway-system
+              status:
+                (parents[0].conditions[?type == 'Accepted'].status | [0]): "True"
+                (parents[0].conditions[?type == 'ResolvedRefs'].status | [0]): "True"
+    - name: only-redirect-route-on-http-listener
+      # Port 80 must serve nothing but the redirect. Any other HTTPRoute whose
+      # parentRef on cluster-gateway names sectionName `http`, or names no
+      # sectionName (attaches to every listener, port 80 included), could
+      # out-rank the catch-all for its host and serve plain HTTP.
+      try:
+        - script:
+            timeout: 30s
+            content: |
+              BAD=$(kubectl get httproute -A -o json | jq -r '
+                .items[] | . as $r | .spec.parentRefs[]?
+                | select(.name == "cluster-gateway"
+                    and ((.namespace // $r.metadata.namespace) == "kgateway-system")
+                    and ((.sectionName // "http") == "http"))
+                | "\($r.metadata.namespace)/\($r.metadata.name)"
+                | select(. != "kgateway-system/http-to-https-redirect")' | sort -u)
+              if [ -n "$BAD" ]; then
+                echo "FAIL routes attached to port 80 besides the redirect:"; echo "$BAD"; exit 1
+              fi
+              echo "ok   only kgateway-system/http-to-https-redirect attaches to the http listener"
+    - name: all-hosts-http-redirect-to-https
+      # Plain HTTP must 301 to the same host, path and query over HTTPS.
+      try:
+        - script:
+            timeout: 3m
+            content: |
+              HOSTS=$(kubectl get gateway cluster-gateway -n kgateway-system \
+                -o jsonpath='{range .spec.listeners[?(@.protocol=="HTTPS")]}{.hostname}{"\n"}{end}')
+              [ -n "$HOSTS" ] || { echo "FAIL no HTTPS listener hostnames on cluster-gateway"; exit 1; }
+              FAIL=0
+              for HOST in $HOSTS; do
+                WANT="301 https://$HOST/probe?x=1"
+                GOT=$(curl -s -o /dev/null -m10 -w "%{http_code} %{redirect_url}" \
+                  --resolve "$HOST:80:192.168.0.224" "http://$HOST/probe?x=1")
+                if [ "$GOT" = "$WANT" ]; then
+                  echo "ok   $HOST: $GOT"
+                else
+                  echo "FAIL $HOST: expected '$WANT', got '$GOT'"; FAIL=1
+                fi
+              done
+              exit $FAIL
+    - name: foreign-host-http-not-redirected
+      # The redirect is scoped to *.verticon.com: a bare-IP request or a
+      # foreign Host header must get 404, never a redirect that reflects the
+      # caller-supplied Host.
+      try:
+        - script:
+            timeout: 30s
+            content: |
+              FAIL=0
+              for H in "" "evil.example"; do
+                if [ -n "$H" ]; then
+                  GOT=$(curl -s -o /dev/null -m10 -w "%{http_code} %{redirect_url}" \
+                    -H "Host: $H" http://192.168.0.224/probe)
+                else
+                  H="(bare IP)"
+                  GOT=$(curl -s -o /dev/null -m10 -w "%{http_code} %{redirect_url}" \
+                    http://192.168.0.224/probe)
+                fi
+                if [ "$GOT" = "404 " ]; then
+                  echo "ok   $H: $GOT"
+                else
+                  echo "FAIL $H: expected '404' with no redirect, got '$GOT'"; FAIL=1
+                fi
+              done
+              exit $FAIL
+    - name: all-hosts-hsts-header
+      # Every HTTPS route sets Strict-Transport-Security: max-age=31536000 via
+      # a ResponseHeaderModifier. Only the header matters, not the status (some
+      # backends answer 401/302/404). events only routes POST /push, so it is
+      # probed with an unauthenticated POST of `{}` (401 from the EventSource)
+      # — never with the webhook token.
+      try:
+        - script:
+            timeout: 3m
+            content: |
+              HOSTS=$(kubectl get gateway cluster-gateway -n kgateway-system \
+                -o jsonpath='{range .spec.listeners[?(@.protocol=="HTTPS")]}{.hostname}{"\n"}{end}')
+              [ -n "$HOSTS" ] || { echo "FAIL no HTTPS listener hostnames on cluster-gateway"; exit 1; }
+              FAIL=0
+              for HOST in $HOSTS; do
+                if [ "$HOST" = "events.verticon.com" ]; then
+                  REQ="-X POST -H Content-Type:application/json -d {} https://$HOST/push"
+                else
+                  REQ="https://$HOST/"
+                fi
+                # $REQ is split on purpose (word-splitting into curl arguments).
+                # Exact match (one header, no includeSubDomains): proves the route's
+                # `set` is in effect. kafka-ui's backend sends its own
+                # "max-age=31536000 ; includeSubDomains", which `set` replaces.
+                HSTS=$(curl -s -o /dev/null -m10 -D - \
+                  --resolve "$HOST:443:192.168.0.224" $REQ | tr -d '\r' \
+                  | grep -i '^strict-transport-security:')
+                if [ "$(echo "$HSTS" | tr 'A-Z' 'a-z')" = "strict-transport-security: max-age=31536000" ]; then
+                  echo "ok   $HOST: $HSTS"
+                else
+                  echo "FAIL $HOST: HSTS max-age=31536000 missing, got '$HSTS'"; FAIL=1
+                fi
+              done
+              exit $FAIL

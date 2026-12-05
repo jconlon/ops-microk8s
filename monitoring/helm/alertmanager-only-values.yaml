@@ -23,7 +23,7 @@ alertmanager:
         memory: 64Mi
 
     # External URL configuration for LoadBalancer access
-    externalUrl: "http://alertmanager.verticon.com"
+    externalUrl: "https://alertmanager.verticon.com"
 
   # Alertmanager service configuration for MetalLB
   service:

@@ -18,6 +18,13 @@ specific topology.
 - One shared `Gateway` (`cluster-gateway`, `kgateway-system` namespace) behind
   a single MetalLB IP `192.168.0.224` — one HTTP listener (redirect-only) plus
   one HTTPS listener per hostname, SNI-routed.
+- Port 80: the catch-all `HTTPRoute` `http-to-https-redirect` in
+  `kgateway-system` (`hostnames: ["*.verticon.com"]`, #154) 301s every
+  `*.verticon.com` host to HTTPS (even one with no HTTPS listener), so a new
+  host needs no redirect route; a Host outside `*.verticon.com`, or the bare
+  IP, gets 404. The `http` listener has
+  `allowedRoutes.namespaces.from: Same` — only `kgateway-system` routes attach
+  to it.
 - Real Let's Encrypt certs per hostname via `cert-manager`'s DNS-01 solver
   (Cloudflare) — HTTP-01 is impossible here since `*.verticon.com` resolves to
   private LAN IPs.
@@ -34,6 +41,14 @@ specific topology.
 - kgateway routes HTTPS listeners by **TLS SNI**, not the HTTP `Host` header.
   `curl -H "Host: ..."` against the raw Gateway IP gets a TLS-level connection
   reset. Use `curl --resolve <host>:443:192.168.0.224 https://<host>/` instead.
+- Every service route **must** set `sectionName: https-<svc>`: without it the
+  route also tries to attach to the port-80 `http` listener, which rejects
+  routes from other namespaces.
+- Every HTTPS route **must** carry the HSTS `ResponseHeaderModifier`
+  (`Strict-Transport-Security: max-age=31536000`, no includeSubDomains/preload;
+  #154) — `just test-suite kgateway` checks it on every Gateway HTTPS hostname.
+  With HSTS a failed cert renewal is a hard browser error for up to a year;
+  undo by sending `max-age=0`. Cert-expiry alerting is follow-up #159.
 - This machine's local resolver caches the old A record for its TTL right
   after a Cloudflare DNS change (up to ~1-2 min) — check with `dig @1.1.1.1`
   for the real, current answer before concluding something's broken.
@@ -64,6 +79,12 @@ spec:
     - backendRefs:
         - name: <backend-service-name>
           port: <backend-service-port>
+      filters:
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            set:
+              - name: Strict-Transport-Security
+                value: "max-age=31536000"
 ```
 
 ## Troubleshooting checklist
