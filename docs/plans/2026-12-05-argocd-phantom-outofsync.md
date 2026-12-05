@@ -53,5 +53,5 @@ Both apps report Synced/Healthy, with no ghost entries, and with no change to ho
 - [ ] reviewer + auditor
 - [x] coder round 2 (2026-12-05): A1 comment corrected (pin needed through v25.x; remove on chart v26+, whose template omits an empty name and where a set name selects a custom ConfigMap); dropped the redundant `default: all-disabled` (chart default still renders it; offline v24.9.2 render of the ClusterPolicy `.spec` is byte-identical, key-sorted, to live); removed a double blank line; A2 comment now says remove on Strimzi chart 1.3.0+, see #83; acceptance criteria reworded and the Phase 2 jq-timeout check added. `just lint-yaml` clean, server dry-run OK.
 - [x] documenter (2026-12-05): CLAUDE.md Troubleshooting gains "ArgoCD app OutOfSync but Healthy with an empty or near-empty diff" (cause, diagnosis, fix pattern, the two #83 workarounds and their removal triggers); no other doc mentioned OutOfSync or #83.
-- [x] release Phase 1 (commit) — SHA recorded in the follow-up docs commit
+- [x] release Phase 1 (commit) — `2abc5cb` (local, not pushed)
 - [ ] user gate → release Phase 2 (push + verify)
