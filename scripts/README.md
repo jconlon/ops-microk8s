@@ -15,13 +15,16 @@ scripts/
 ├── freshrss.nu                  # FreshRSS database access (nushell)
 ├── github.nu                    # GitHub issue viewer for this repo (nushell)
 ├── kafka.nu                     # Schema registry queries via Apicurio ccompat API (nushell)
-├── lint.nu                      # Repo lint: duplicate YAML mapping keys, `ops lint yaml` / `just lint-yaml` (nushell, #162)
+├── lint.nu                      # Repo lint: duplicate YAML keys (`just lint-yaml`, #162), gitleaks secret scan + pre-commit hook (`just lint-secrets`, `just install-hooks`, #163) (nushell)
 ├── loki.nu                      # Loki syslog/journal queries (nushell)
 ├── decode_atom_entries.py       # Avro decoder for the Ceph atom-entries bucket, used by freshrss.nu update-review
 ├── test_decode_atom_entries.py  # pytest unit tests for decode_atom_entries.py
 ├── requirements.txt             # Python deps for decode_atom_entries.py (fastavro, pytest)
 ├── sync-music-to-ceph.sh        # Sync ~/Music to Ceph RGW
 ├── sync-pictures-to-ceph.sh     # Sync ~/Pictures to Ceph RGW
+├── hooks/                       # Git hooks
+│   ├── README.md                # pre-commit (gitleaks) and post-push (CI webhook) docs
+│   └── pre-commit               # gitleaks scan of staged changes (#163); installed via `just install-hooks`
 ├── systemd/                     # Systemd service/timer units for sync jobs + desktop alerts
 │   ├── README.md
 │   ├── install.sh               # Install music sync service
@@ -211,9 +214,15 @@ ops kafka schema-versions atom.entries-value
 | Command | Description |
 |---|---|
 | `ops lint yaml [paths...]` | Parse every tracked or untracked-not-ignored `*.yaml`/`*.yml` (or the given paths) with nushell's `from yaml`, which rejects duplicate mapping keys; prints `file:line:key` and exits 1 on any duplicate. Multi-document files are fine. A file that does not parse (or is not UTF-8) also fails the lint and is listed as `parse error: file:line: kind` (parser error kind and line only, never file text); a path argument that does not exist prints one error line and exits 1. Real Helm templates (bare `{{ }}`) can be skipped in the no-arg run by adding their repo-relative path to `LINT_YAML_EXCLUDE` in `lint.nu` (empty today). Only the first duplicate per file is reported |
+| `ops lint secrets [--staged \| --history]` | gitleaks secret scan (#163), always `--redact`: prints only `rule  file:line [@ short-sha]` and a one-line summary, never the matched text; the JSON report goes to a temp dir that is deleted after reading, and only gitleaks warning lines (paths/counts, colours stripped) are passed on. Default scans the working tree (`gitleaks dir` with `.gitleaks-tree.toml`, which extends `.gitleaks.toml` and skips the git-ignored `.venv`/`.devbox`/`.worktrees`/`.dot-agent-deck` dirs) and drops findings in git-ignored files; `--staged` scans staged changes (the pre-commit hook); `--history` scans every commit; `--staged` also warns (`file:line`, does not fail) when the staged changes add a line containing `gitleaks:allow`, which makes gitleaks skip every finding on that line in every mode. The tree scan (`gitleaks dir`) splits very long single-line files into chunks, so it can report a spurious `:1` finding or, in principle, miss a match that crosses a chunk boundary; `--staged`/`--history` are not affected. `--staged`/`--history` use `.gitleaks.toml` with no directory skips, so a file force-added under an ignored dir is still scanned (exception: gitleaks' built-in config skips `node_modules/`, lock files and binaries in every mode, and extending the defaults cannot undo that). `.gitleaks.toml` = built-in rules + the custom `yaml-literal-password` rule (literal value on a YAML key ending in `password`/`passwd`, in `*.yaml`/`*.yml`; keys may contain spaces, quoted keys need no space after `:` (`"password":"x",`): double-quoted or single-quoted (spaces, `\"` / `''` escapes, any first character) or plain, after an optional YAML tag `!!str` and/or anchor `&a`, with an optional trailing `,` or comment, CRLF line endings included; values that are, as a whole, a template/reference `{{ ... }}`, `${VAR}`, `$(cmd)` or a letters-only `<placeholder>`, a boolean/null, an alias `*a`, a placeholder word such as `changeme`/`example`/`xxxx`, or an `existingSecret*Password:` key are excluded. **Not covered:** flow mappings `{password: x}` and several JSON keys on one line, block scalars `password: |`, the two-line env form `- name: X_PASSWORD` / `value: ...`, a whole-value template/reference with a literal inside (`{{ a }}x{{ b }}`, `${VAR:-x}`) or a letters-only `<abc>`, non-YAML files, and any line containing `gitleaks:allow` (grep diffs for it in review)) + narrow false-positive allowlists, each with its reason; `.gitleaksignore` = fingerprints of rotated/revoked secrets left in history, each entry starting with the full 40-hex commit sha (an entry without one would apply to every commit and the working tree, so the command rejects it with exit 2). Exits 1 on findings, 2 on a gitleaks error, a malformed `.gitleaksignore` entry, or when both flags are given (a mistyped flag is rejected by nu's parser with exit 1). gitleaks comes from devbox.json |
+| `ops lint install-hook [--force]` | Write a small regular-file stub to `<git common dir>/hooks/pre-commit` (copied, not symlinked: git silently skips a symlinked hook whose target is missing). At commit time the stub runs `scripts/hooks/pre-commit` from the checked-out tree (`ops lint secrets --staged`), or **blocks the commit** if that script is missing (e.g. a branch from before #163) or lacks the exact line `exec nu ./ops lint secrets --staged` (emptied, truncated, or the command only in a comment); all worktrees share it. It runs the checked-out branch's script, so do not commit on untrusted branches; `--staged` reads `.gitleaks.toml`/`.gitleaksignore` from the working tree, not the index. Re-running is a no-op; an older stub, or a round-1 symlink that resolves to `scripts/hooks/pre-commit` in a worktree of this same repo, is replaced (a symlink to any other repo's hook is foreign: refused without `--force`). Refuses if `core.hooksPath` is set or a different pre-commit hook exists (`--force` moves it to `pre-commit.bak.<timestamp>` first). Opt-in: run it once per clone. Skip the scan for one commit with `git commit --no-verify` |
 
 ```bash
 ops lint yaml                  # just lint-yaml
+ops lint secrets               # just lint-secrets            (working tree)
+ops lint secrets --staged      # just lint-secrets --staged   (what the hook runs)
+ops lint secrets --history     # just lint-secrets --history  (full history)
+ops lint install-hook          # just install-hooks
 ```
 
 ---

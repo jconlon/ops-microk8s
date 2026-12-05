@@ -14,7 +14,8 @@
     "just@latest",
     "python@latest",
     "uv@latest",
-    "xclip@latest"
+    "xclip@latest",
+    "gitleaks@8.30.1"
   ],
   "shell": {
     "init_hook": [

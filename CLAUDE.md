@@ -202,6 +202,24 @@ python           # Python from devbox, venv active
 
 > **Python venv**: `VENV_DIR` is set to `.venv` in the repo root. The devbox `init_hook` activates it automatically if it exists. The `.venv/` directory is gitignored.
 
+### Secret scanning (gitleaks, #163)
+
+This repo is public, so secrets must never be committed. gitleaks 8.30.1 is pinned in `devbox.json` (on PATH after re-entering the devbox shell). Details: `scripts/README.md` (`lint.nu`) and `scripts/hooks/README.md`.
+
+```bash
+just lint-secrets              # working tree (.gitleaks-tree.toml; git-ignored dirs skipped)
+just lint-secrets --staged     # staged changes (what the pre-commit hook runs)
+just lint-secrets --history    # every commit
+just install-hooks             # opt-in pre-commit stub, once per clone
+```
+
+- Output is always redacted: rule, `file:line` and short sha only, never the matched text. Exit codes: 0 clean, 1 findings, 2 error (including a malformed `.gitleaksignore` entry).
+- `.gitleaks.toml` = gitleaks' built-in rules + the custom `yaml-literal-password` rule (literal values on YAML keys ending in `password`/`passwd`, the #160 leak class) + narrow false-positive allowlists, each with its reason.
+- The pre-commit hook runs `ops lint secrets --staged` and fails closed: the stub blocks the commit if `scripts/hooks/pre-commit` is missing on the branch or lacks the exact line `exec nu ./ops lint secrets --staged` (re-run `just install-hooks` to upgrade an older stub). `git commit --no-verify` skips it for one commit; rebase, cherry-pick, `git am` and clean merges do not run it. `just lint-secrets --history` is the backstop.
+- **Handling a finding:** if it is a real secret, rotate/revoke it first. Only then add its fingerprint to `.gitleaksignore` (`<full 40-hex commit sha>:<file>:<rule>:<line>`, with a comment line saying what it was and where it was rotated). Never allowlist or ignore a secret that is still live. A false positive goes in `.gitleaks.toml` as a narrow allowlist with its reason, not in `.gitleaksignore`. History is not rewritten.
+- **Limits:** gitleaks' built-in config always skips `node_modules/`, lock files and binaries. `yaml-literal-password` does not cover flow mappings (`{password: x}`), block scalars (`password: |`), the two-line env `- name: X_PASSWORD` / `value: ...` form, a whole-value template/reference with a literal inside (`{{ a }}x{{ b }}`, `${VAR:-x}`) or a letters-only `<abc>`, or non-YAML files. The working-tree scan (`gitleaks dir`) splits very long single-line files into chunks, which can give a spurious `:1` finding or, in principle, miss a match across a chunk boundary; `--staged` and `--history` are not affected.
+- **`gitleaks:allow`:** gitleaks skips every finding on a line containing `gitleaks:allow`, in every mode. `--staged` (the hook) warns with `file:line` when staged changes add one but does not block; grep diffs for `gitleaks:allow` in review.
+
 ## Important Configuration Details
 
 ### MicroK8s Specifics
@@ -256,9 +274,12 @@ echo 'nvme-tcp' | sudo tee -a /etc/modules-load.d/microk8s.conf
 ops-microk8s/
 ├── README.md                     # Detailed setup documentation
 ├── CLAUDE.md                     # Claude Code instructions and guidance
-├── devbox.json                   # Development environment (argocd, k9s, python, uv)
+├── devbox.json                   # Development environment (argocd, k9s, python, uv, gitleaks)
 ├── justfile                      # Task runner — `just --list`
 ├── ops                           # Nushell wrapper: sources scripts/*.nu → `ops <group> <cmd>`
+├── .gitleaks.toml                # gitleaks rules + false-positive allowlists (`ops lint secrets`, #163)
+├── .gitleaks-tree.toml           # Working-tree-only scan config: extends .gitleaks.toml, skips git-ignored dirs
+├── .gitleaksignore               # Fingerprints of rotated/revoked secrets left in history (full commit sha each)
 ├── scripts/                      # See scripts/README.md for full details
 │   ├── README.md                 # Scripts index and usage guide
 │   ├── alertmanager.nu           # `ops alertmanager` — desktop alert notifications
@@ -270,10 +291,12 @@ ops-microk8s/
 │   ├── freshrss.nu               # `ops freshrss` — FreshRSS DB access + link publishing
 │   ├── github.nu                 # `ops github` — view issues in this repo
 │   ├── kafka.nu                  # `ops kafka` — Apicurio schema queries
+│   ├── lint.nu                   # `ops lint` — YAML duplicate keys, gitleaks secret scan
 │   ├── loki.nu                   # `ops loki` — syslog/journal/iDRAC queries
 │   ├── decode_atom_entries.py    # Avro decoder used by `ops freshrss update-review`
 │   ├── sync-music-to-ceph.sh     # Sync ~/Music to Ceph RGW
 │   ├── sync-pictures-to-ceph.sh  # Sync ~/Pictures to Ceph RGW
+│   ├── hooks/                    # Git hooks: pre-commit (gitleaks, opt-in via `just install-hooks`) + README
 │   ├── systemd/                  # Systemd units for sync jobs + alertmanager-notify
 │   └── restic/                   # Restic backup scripts and systemd units
 ├── teller/                       # Teller configs: Google Secret Manager → K8s secrets
@@ -428,6 +451,9 @@ _Project-specific instructions and facts—use only within this repository:_
   - `just pg-status` — CloudNativePG cluster status
   - `just gpu-status` — GPU allocatable resources on whale
   - `just pods-unhealthy` — all non-running pods cluster-wide
+  - `just lint-yaml` — fail on duplicate keys in repo YAML files (no cluster access, #162)
+  - `just lint-secrets` — gitleaks secret scan of the working tree, values redacted (`--history` for all commits, `--staged` for staged changes)
+  - `just install-hooks` — opt-in, once per clone: install the pre-commit secret scan
   - Use raw `kubectl` only for queries not covered by the above.
 - For troubleshooting, use kubectl krew tools listed in `kubectl_krew_commands.md`. Run `kubectl plugin list` at startup to confirm available plugins.
 - When connecting to verticon.com servers use https not http.

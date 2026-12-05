@@ -1,5 +1,46 @@
 # Git Hooks
 
+## pre-commit — gitleaks secret scan (issue #163)
+
+`scripts/hooks/pre-commit` is a thin sh wrapper that runs
+`ops lint secrets --staged` (gitleaks on the staged changes, `--redact`) and
+blocks the commit on any finding. It puts the repo's devbox profile on `PATH`,
+so it also works outside an active devbox shell once `devbox install` has run.
+
+- **Opt-in, per clone.** Nothing runs until you install it once with
+  `just install-hooks`. That writes a small regular-file stub (copied, not a
+  symlink) to `<git common dir>/hooks/pre-commit`, shared by all worktrees of
+  the clone. At commit time the stub runs `scripts/hooks/pre-commit` from the
+  checked-out tree. If that script is missing (a branch from before #163), the
+  stub **blocks the commit** with a message instead of silently skipping the
+  scan. A symlink was not used because git silently skips a symlinked hook
+  whose target is gone (old checkout, removed worktree, moved clone). See
+  `scripts/README.md` for the refusal and `--force` rules.
+  The stub also blocks the commit if the script lacks the exact line
+  `exec nu ./ops lint secrets --staged` (emptied, truncated, or the command
+  only in a comment), so a broken script fails closed. An older stub is
+  upgraded by re-running `just install-hooks` (no `--force` needed).
+- **Config comes from the working tree.** `--staged` scans the staged
+  changes, but reads `.gitleaks.toml` and `.gitleaksignore` from the working
+  tree, not from the index: an unstaged edit to either file changes what the
+  hook checks.
+- **Runs the checked-out branch's script.** The stub executes whatever
+  `scripts/hooks/pre-commit` the current branch has, so do not commit on a
+  branch you do not trust (check it out read-only or review the script
+  first).
+- **Bypass:** `git commit --no-verify` skips it for one commit.
+- **`gitleaks:allow`:** gitleaks skips every finding on a line that contains
+  `gitleaks:allow` (for example in a trailing comment), for every rule and in
+  every mode, `--history` included. The hook prints a warning with
+  `file:line` when the staged changes add such a line, but does not block the
+  commit. In review, grep diffs for `gitleaks:allow`.
+- **Not run by:** rebase, cherry-pick, `git am`, and merges that complete
+  without conflicts do not run pre-commit. Commits made that way are not
+  scanned by the hook.
+- **Backstop:** `just lint-secrets --history` scans every commit. A CI job
+  (gitleaks on push/PR to `main`) is a possible follow-up that would enforce
+  this for every clone.
+
 ## post-push — CI build trigger
 
 The canonical CI hook lives in the **project-templates** repo:

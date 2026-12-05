@@ -155,7 +155,14 @@ k9s
 uv venv          # create .venv on first use (gitignored)
 uv pip install <package>
 python script.py
+
+# Repo lint (no cluster access)
+just lint-yaml                # duplicate keys in YAML files (#162)
+just lint-secrets             # gitleaks secret scan, redacted (--history for all commits)
+just install-hooks            # opt-in pre-commit secret scan, once per clone
 ```
+
+See `scripts/README.md` (`lint.nu`) and `scripts/hooks/README.md` for details, and the "Secret scanning" section of CLAUDE.md for how to handle a finding (rotate first, then ignore by fingerprint).
 
 ## Rook/Ceph Storage
 

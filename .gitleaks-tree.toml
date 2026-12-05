@@ -1,0 +1,27 @@
+# gitleaks config for the WORKING-TREE scan only (`ops lint secrets` with no
+# flag, i.e. `gitleaks dir`). Issue #163.
+#
+# Same rules and allowlists as .gitleaks.toml, plus path skips for large
+# local tool directories that git ignores, so `gitleaks dir` does not walk
+# them. `ops lint secrets` also drops any tree finding in a git-ignored file.
+# These skips must NOT apply to `--staged` / `--history` (they use
+# .gitleaks.toml directly): a file force-added under an ignored directory is
+# committed and has to be scanned. A tracked file under one of these paths is
+# therefore not covered by the tree scan; the hook (--staged) and --history
+# cover it. Only add a directory here if the repo's own .gitignore ignores it
+# (not just .git/info/exclude or a global ignore, which other clones lack);
+# all four below are in .gitignore.
+
+title = "ops-microk8s gitleaks config (working tree)"
+
+[extend]
+path = ".gitleaks.toml"
+
+[[allowlists]]
+description = "git-ignored local tool and agent directories (tree scan only)"
+paths = [
+  '''(^|/)\.venv/''',
+  '''(^|/)\.devbox/''',
+  '''(^|/)\.worktrees/''',        # other agents' git worktrees (scanned in their own checkout)
+  '''(^|/)\.dot-agent-deck/''',   # dot-agent-deck inbox/reports
+]

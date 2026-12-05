@@ -1,7 +1,10 @@
 devbox.lock
-.devboxpostgresql-gitops/backup/aws-credentials-secret.yaml
+.devbox
+postgresql-gitops/backup/aws-credentials-secret.yaml
 freshrss/exportedFeeds/
 .venv/
 __pycache__/
 *.pyc
 .worktrees/
+.dot-agent-deck/
+.claude/settings.local.json

@@ -1,0 +1,155 @@
+# gitleaks config for ops-microk8s (issue #163)
+#
+# Run it through `ops lint secrets` / `just lint-secrets` (always --redact).
+# Extends the gitleaks built-in rules. Allowlists here are for genuine false
+# positives only, each as narrow as possible and with the reason next to it.
+# Real secrets that were committed and have since been rotated are NOT
+# allowlisted here: they go in .gitleaksignore by fingerprint.
+
+title = "ops-microk8s gitleaks config"
+
+[extend]
+useDefault = true
+
+# Paths that can never be committed (git refuses any `.git` path component).
+# The skips for local tool/cache directories live in .gitleaks-tree.toml and
+# apply ONLY to the working-tree scan (`gitleaks dir`): `--staged` and
+# `--history` must see every committed path, including a force-added file
+# under an ignored directory such as __pycache__/.
+[[allowlists]]
+description = "git metadata (never committable)"
+paths = ['''(^|/)\.git/''']
+
+# generic-api-key: Kafka UI's Apicurio ccompat URL. The rule reads the
+# "host:port/path" after `...svc:` as a key; it is an in-cluster URL.
+[[rules]]
+id = "generic-api-key"
+  [[rules.allowlists]]
+  description = "Kafka UI schema-registry URL (in-cluster host:port/path, not a secret)"
+  condition = "AND"
+  paths = ['''^kafka-gitops/kafka-ui/deployment\.yaml$''']
+  regexTarget = "line"
+  regexes = ['''http://apicurio-registry-service\.apicurio-registry\.svc:8080/apis/ccompat/v6''']
+
+  # Cosmo Router execution config generated from the Hasura schema:
+  # `upstreamSchema.key` is a 40-hex content hash of the schema. Both files
+  # exist only in history now (44c7c53), so this only affects --history.
+  # Kept at path AND secret, not tied to the `upstreamSchema` key (#163
+  # auditor 5): the rule's match is only `key":"<hash>"`, and router.json is
+  # one 372 KB line, so a `line` regex on `"upstreamSchema":{"key":` would
+  # pass EVERY finding in the file; one allowlist cannot AND a line regex with
+  # a secret regex. This passes only values that are exactly 40 lowercase hex
+  # chars in these two files.
+  [[rules.allowlists]]
+  description = "Cosmo router upstreamSchema.key (schema content hash)"
+  condition = "AND"
+  paths = ['''^cosmo-gitops/config/router(\.json|-json-configmap\.yaml)$''']
+  regexTarget = "secret"
+  regexes = ['''^[0-9a-f]{40}$''']
+
+# curl-auth-header: the Loki/Promtail test plan's Grafana example uses
+# `Authorization: Basic` with base64("admin:admin"), the stock Grafana
+# default (the doc says so next to it). Not a credential of this cluster.
+[[rules]]
+id = "curl-auth-header"
+  [[rules.allowlists]]
+  description = "base64(admin:admin) Grafana default in a docs example"
+  condition = "AND"
+  paths = ['''^docs/plans/2026-04-22-deploy-loki-promtail-test-plan\.md$''']
+  regexTarget = "secret"
+  regexes = ['''^YWRtaW46YWRtaW4=$''']
+
+# yaml-literal-password (custom, #163): a literal value on a YAML key that
+# ends in "password"/"passwd" (password, adminPassword, dbPassword,
+# POSTGRES_PASSWORD, stringData keys, keys with spaces such as
+# `db password:`, quoted JSON-style keys). The built-in rules missed the #160
+# Grafana `adminPassword:` and the FreshRSS DB password because those values
+# have low entropy, so this rule has no entropy floor.
+#
+# Key: unquoted keys need whitespace after `:` (YAML); quoted keys ("..." or
+# '...') allow none (`"password":"x",`). An optional YAML tag (`!!str`) and/or
+# anchor (`&pw`) before the value is skipped; an alias (`*pw`) is a reference
+# and never matches.
+# Three value forms, one capture group each (gitleaks takes the first
+# non-empty group as the secret when secretGroup is unset):
+#   "double quoted"  any characters, spaces and `\"` escapes included
+#   'single quoted'  any characters, spaces and `''` escapes included
+#   plain            may contain spaces; ends at the end of the line or at a
+#                    ` #` comment. It must not START with YAML syntax:
+#                    `{ [` (flow mapping/list), `| >` (block scalar),
+#                    `& *` (anchor/alias), `!` (tag), `#` (comment).
+# Quoted values have no first-character exclusion. A trailing `,`
+# (JSON-style `"password": "x",`), a trailing comment and CRLF line endings
+# are allowed. Comment lines never match (`^\s*` then the key). Keys that only
+# END a reference (`passwordSecretName:`, `existingSecret:`, `secretKeyRef:`
+# mappings) never match, since the key must end in password/passwd.
+# Excluded by the allowlists below, each anchored on the WHOLE value or the
+# key: a Helm/Go template `{{ ... }}`, `${VAR}`, `$(cmd)`, a letters-only
+# `<placeholder>`, booleans/null, a short list of placeholder words,
+# existingSecret*Password keys.
+# NOT covered (left to the built-in rules and to review):
+#   - flow mappings: `{user: a, password: b}`, and several JSON keys on one
+#     line (`"password":"x","user":"y"`)
+#   - block scalars: `password: |` with the value on the following lines
+#   - the two-line env form: `- name: X_PASSWORD` then `value: ...`
+#   - a value that is, as a whole, a template/reference or a letters-only
+#     `<word>` (e.g. `{{ x }}literal{{ y }}`, `${VAR:-literal}`, `<abc>`)
+#   - files that are not *.yaml / *.yml
+# Known false positives (fail safe: flagged, not missed; allowlist narrowly
+# if one ever appears):
+#   - prose inside a block scalar that reads like `... password: text`
+#   - concatenated whole-value templates such as `${A}${B}` or `$(a)$(b)`
+#     (the allowlist matches one template/reference as the whole value)
+#   - any line containing `gitleaks:allow`: gitleaks skips every finding on
+#     such a line, for every rule and in every mode (tree, --staged,
+#     --history). `ops lint secrets --staged` warns (file:line) when the
+#     staged changes add one; reviewers should grep diffs for it.
+[[rules]]
+id = "yaml-literal-password"
+description = "Literal password value on a YAML key"
+path = '''\.ya?ml$'''
+regex = '''(?im)^[ \t]*(?:-[ \t]+)?(?:(?:[a-z0-9_.-][a-z0-9_. -]*)?(?:password|passwd)[ \t]*:[ \t]+|"[a-z0-9_. -]*(?:password|passwd)"[ \t]*:[ \t]*|'[a-z0-9_. -]*(?:password|passwd)'[ \t]*:[ \t]*)(?:(?:![^\s]*|&[^\s]+)[ \t]+){0,2}(?:"((?:[^"\\\r\n]|\\[^\r\n])+)"|'((?:[^'\r\n]|'')+)'|([^\s"'{}\[\]|>&*!#][^\r\n]*?))[ \t]*,?(?:[ \t]+#[^\r\n]*)?[ \t\r]*$'''
+keywords = ["password", "passwd"]
+  [[rules.allowlists]]
+  description = "booleans/null (e.g. requirePassword: true)"
+  regexTarget = "secret"
+  regexes = ['''(?i)^(true|false|yes|no|on|off|null|~)$''']
+
+  [[rules.allowlists]]
+  # Anchored on the WHOLE value (#163 round 4): a prefix match passed
+  # `${HOME}<literal>`, `$(x)<literal>`, a QUOTED `"{{ x }}<literal>"` and any
+  # value that merely starts with `<`. (An unquoted `{{ x }}<literal>` never
+  # matches the rule at all: the plain branch cannot start with `{`. That is
+  # part of the documented template/flow-mapping limit above.) `<...>` must start with a letter and hold only
+  # letters, space, `_`, `.`, `-` (no digits or symbols), so `<your-password>`
+  # passes but a vault password wrapped in `<>` is caught unless it is
+  # letters-only (a documented limit).
+  description = "templates and references as the whole value: {{ ... }}, ${VAR}, $(cmd), <placeholder>"
+  regexTarget = "secret"
+  regexes = ['''^(\{\{.*\}\}|\$\{[^}]*\}|\$\([^)]*\)|<[A-Za-z][A-Za-z _.-]*>)$''']
+
+  # Anchored to the key at the start of the line, so a trailing comment that
+  # mentions existingSecret...Password cannot pass a literal password. `(?m)`
+  # because gitleaks' line text starts with the preceding newline; the match
+  # is one line, so `^` can only be that line's start.
+  [[rules.allowlists]]
+  description = "Secret-name references: existingSecret*Password keys name a K8s Secret, not a password"
+  regexTarget = "line"
+  regexes = ['''(?im)^[ \t]*(?:-[ \t]+)?["']?existingSecret[a-z0-9_]*password["']?[ \t]*:''']
+
+  # kube-prometheus-stack's documented chart default Grafana password, in the
+  # verbatim copy of the chart's default values kept for reference (not
+  # deployed; the live Grafana password comes from a teller Secret, #160).
+  [[rules.allowlists]]
+  description = "kube-prometheus-stack default adminPassword in the helm-reference copy"
+  condition = "AND"
+  paths = ['''^monitoring/helm-reference/prometheus-all-values\.yaml$''']
+  regexTarget = "secret"
+  regexes = ['''^prom-operator$''']
+
+  # Whole-value match only. Not gitleaks `stopwords`: those match as
+  # case-insensitive substrings, so `ExampleCorp2024` or `Replace...` passed.
+  [[rules.allowlists]]
+  description = "obvious placeholders (whole value only)"
+  regexTarget = "secret"
+  regexes = ['''(?i)^(changeme|change[-_]me|replace[-_]?me|placeholder|example|redacted|x{4,}|your[-_]?password)$''']

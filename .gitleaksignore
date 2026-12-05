@@ -1,0 +1,34 @@
+# gitleaks ignore list (issue #163) — fingerprints, never secret values.
+#
+# Only for REAL secrets left in git history that have been rotated or revoked
+# (history is not rewritten; decided in #160). False positives belong in
+# .gitleaks.toml instead. One entry per line, with a comment line above it
+# saying why and where it was rotated:
+#
+#   # <what it was>; rotated in #<issue>
+#   <full-commit-sha>:<file>:<rule-id>:<line>
+#
+# Get the fingerprint from `ops lint secrets --history` (rule, file:line @
+# short sha) and expand the sha with `git rev-parse <short-sha>`.
+#
+# Every entry MUST start with the full 40-hex commit sha. gitleaks treats an
+# entry without a commit (`file:rule:line`) as matching that file and line in
+# EVERY commit and in the working tree, so a new secret on that line would be
+# silently ignored. `ops lint secrets` refuses to run (exit 2) if any
+# non-comment, non-blank line does not start with `<40 hex>:`.
+
+# FreshRSS admin login password and API password; rotated (user-confirmed 2026-12-05)
+6c08e9fafe26c2545cce37ce6190e059cf0b6563:freshrss/helm/freshrss-values.yaml:yaml-literal-password:29
+6c08e9fafe26c2545cce37ce6190e059cf0b6563:freshrss/helm/freshrss-values.yaml:yaml-literal-password:31
+
+# FreshRSS DB password (same value in all three); rotated (user-confirmed 2026-12-05)
+3774dd810aaa10e9c698dd10767f478473f9a4af:freshrss/helm/freshrss-values.yaml:yaml-literal-password:53
+6c08e9fafe26c2545cce37ce6190e059cf0b6563:freshrss/database/freshrss-app-secret.yaml:yaml-literal-password:12
+6c08e9fafe26c2545cce37ce6190e059cf0b6563:freshrss/database/freshrss-role-secret.yaml:yaml-literal-password:11
+
+# Grafana admin password (same value in both); rotated in #160
+289049505369ae028805a11ce69e47a72f6d5bab:monitoring/helm/prometheus-values.yaml:yaml-literal-password:62
+54e53319a5c64c33047f51efd3837dd8a27bfa40:monitoring/helm/grafana-only-values.yaml:yaml-literal-password:8
+
+# Old AWS S3 backup ACCESS_SECRET_KEY (file removed in 0c826b5, moved to Ceph S3); revoked (user-confirmed 2026-12-05)
+cbe050f06055f7183ded884a1d93ea64c515b948:postgresql-gitops/backup/aws-credentials-secret.yaml:generic-api-key:13

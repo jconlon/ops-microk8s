@@ -23,6 +23,14 @@ test-verbose:
 lint-yaml:
     ops lint yaml
 
+# Scan for secrets with gitleaks, values redacted (issue #163). Default: working tree; --staged or --history
+lint-secrets *flags:
+    ops lint secrets {{flags}}
+
+# Install the gitleaks pre-commit hook stub in the git hooks dir (--force backs up an existing hook)
+install-hooks *flags:
+    ops lint install-hook {{flags}}
+
 # Run unit tests for the scripts/ Python helpers (e.g. decode_atom_entries.py)
 test-freshrss-scripts:
     python3 -m pytest scripts/test_decode_atom_entries.py -v
