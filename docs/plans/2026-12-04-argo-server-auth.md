@@ -33,5 +33,18 @@ argo-server is reachable only through kgateway (`https://workflows.verticon.com`
   Role read-only intent documented (GitOps-managed; UI create/edit 403 after #144), NodePort-32056 probe uses
   curl exit codes (7 = closed, HTTP = FAIL, timeout = WARNING; ≥1 node must refuse) and skips if another
   Service owns 32056, `ops argo token` checks xclip before reading the Secret.
-- [ ] release Phase 1 (commit)
-- [ ] user gate → release Phase 2 (push + verify)
+- [x] release Phase 1 (commit): 91f91c6 "fix: require auth on argo-server and remove its LAN LoadBalancer (#152)" (Refs #152)
+- [x] user gate → release Phase 2 (push + verify), 2026-12-05: pushed cba5cde..91f91c6.
+  - ArgoCD: argo-workflows (chart 0.45.0 + values at 91f91c6), argo-workflows-templates and kgateway-resources
+    Synced/Healthy at 91f91c6.
+  - Service argo-workflows-server: ClusterIP 10.152.183.49, no nodePort, no LB ingress. Server args include
+    `--auth-mode=client` and no `--auth-mode=server`.
+  - 192.168.0.209:2746 and node 192.168.0.137:32056 both refuse connections (curl exit 7).
+  - https://workflows.verticon.com: no token → 401; bogus bearer → 401; argo-ui token → 200.
+    /api/v1/version and /api/v1/info without auth → 401 (informational: nothing is answered unauthenticated).
+  - http://workflows.verticon.com → 301 to https; HTTPS response carries strict-transport-security max-age=31536000.
+  - README CLI example (`ARGO_SERVER=workflows.verticon.com:443 ARGO_SECURE=true ARGO_HTTP1=true ARGO_TOKEN=Bearer …
+    argo list -n argo-workflows`) works and lists workflows.
+  - just test-suite argo-workflows, kgateway, argo-events: PASS. just test-build-e2e: exit 0 (image verified in
+    Harbor; PR #153 created and closed by the recipe's own cleanup). just pods-unhealthy: clean.
+  - Leftovers: none from these tests. Pre-existing workflow freshrss-streams-bd995 (Succeeded, 5h old) is outside this work.
