@@ -25,3 +25,13 @@ toolkit:
 operator:
   defaultRuntime: containerd
 
+# name equals the ClusterPolicy CRD default. Chart v24.9.2 renders
+# migManager.config.name as null when unset, which the API server never
+# stores, so ArgoCD stays OutOfSync and self-heal re-applies (#83).
+# The pin is needed through chart v25.x (v25.3.0 and v25.10.0 still render
+# the null). Remove this block when upgrading to chart v26+: its template
+# omits an empty name, and a set name there selects a custom ConfigMap
+# instead of the auto-generated one.
+migManager:
+  config:
+    name: default-mig-parted-config

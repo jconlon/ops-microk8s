@@ -401,6 +401,15 @@ kubectl delete pod kafka-connect-connect-0 kafka-connect-connect-1 -n kafka-syst
 
 After recovery: KafkaTopic CRs are reconciled by Strimzi (topics recreated). KafkaConnector CRs are reconciled (connectors restart from scratch). Connect internal topic `cleanup.policy=compact` is preserved automatically by Strimzi. Step 7 above is required for the connectors to actually come back healthy — verify with `just test-suite kafka-connect`.
 
+### ArgoCD app OutOfSync but Healthy with an empty or near-empty diff
+
+- **Cause (#83):** the chart render holds a value the API server never stores (a `null`, or an empty map `{}`). Under ServerSideApply the structured-merge diff never converges, so the app stays OutOfSync and self-heal re-applies the object every 5-15 min. Neither tracking-id annotations nor CRD size is the cause.
+- **Diagnose:** `argocd app diff` may show nothing for a null value. Compare the desired object from `argocd app manifests <app>` with `kubectl get <kind> <name> -o json`, normalizing both with jq, and look for keys present only in the render. Trust `.status.resources[].status` in `argocd app get <app> -o json`. The duplicate "ghost" row in `argocd app get` is the last syncResult printed next to `status.resources`, not a second object.
+- **Fix:** set the value explicitly in the chart values (to what the API server stores), or add a narrow `ignoreDifferences` `jqPathExpressions` entry for that one path. Never use `jq .` (it caused a ComparisonError).
+- **Current workarounds (#83):**
+  - gpu-operator chart v24.9.2: `migManager.config.name: default-mig-parted-config` pinned in `gpu-operator-gitops/helm/gpu-operator-values.yaml` (the chart renders null). Remove on chart v26+.
+  - Strimzi chart 1.2.0: `ignoreDifferences` on CRD `kafkas.kafka.strimzi.io` (empty `clusterSecurity.properties: {}`) in `argoCD-apps/kafka/kafka-operator-app.yaml`. Remove on Strimzi chart 1.3.0+.
+
 ### Useful Commands
 
 ```bash
