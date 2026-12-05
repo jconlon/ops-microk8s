@@ -26,7 +26,13 @@ Stop secrets from being committed to this public repo. The Grafana admin passwor
 - [x] final review + audit — no blocking findings; tree, `--staged`, `--history` all 0 (exit 0), history scan ~3 s
 - [x] coder final polish — `--staged` `gitleaks:allow` warning prints clean paths (`core.quotePath=false`, fixed `a/`/`b/` prefixes against `diff.mnemonicPrefix`/`diff.noprefix`, `--no-textconv`, trailing TAB stripped for paths with spaces); `.gitleaks.toml` notes on known false positives (block-scalar prose, `${A}${B}`) and the quoted-only `{{ x }}literal` case; tree-mode chunking limit in scripts/README.md and CLAUDE.md
 - [x] release Phase 1 (commit) — `92aa1af` (local, not pushed)
-- [ ] user gate → release Phase 2 (push; no ArgoCD app is affected)
+- [x] user gate → release Phase 2 (push), 2026-12-05. Results:
+  - Push: `5a0375e..1f126da` (`92aa1af` feat + `1f126da` plan SHA record). origin/main == local main == `1f126da`.
+  - No cluster manifests changed, so no ArgoCD app was re-synced or waited on. `argocd app list` shows two apps
+    OutOfSync (`gpu-operator`, `strimzi-kafka-operator`). Neither is a source path changed by this push.
+  - `just lint-secrets --history`: no leaks, exit 0. `just lint-secrets` (tree): no leaks, exit 0.
+    `just lint-yaml`: 228 files, 0 duplicate keys, 0 parse errors, exit 0.
+  - Pending user steps: re-enter the devbox shell so the gitleaks binary is on PATH; `just install-hooks` (optional, opt-in).
 
 ## History scan results (2026-12-05, gitleaks 8.30.1, `--redact`; no values recorded)
 
