@@ -24,7 +24,24 @@ Single-replica Deployments must not mount a ReadWriteOnce PVC under the RollingU
 - [x] reviewer + auditor (two rounds, no blocking findings; final non-blocking fixes applied)
 - [x] documenter — not needed (no user-facing docs changed beyond scripts/README.md)
 - [x] release Phase 1 (commit)
-- [ ] user gate → release Phase 2 (push + verify)
+- [x] user gate → release Phase 2 (push + verify), 2026-12-05. Results:
+  - Push: `dadb1f7..29da87a` (`29da87a` only; `b39a57e` #160 stays local, unpushed). A hard refresh of `harbor` and
+    `pgadmin` was needed before they picked up `29da87a`. Both then reached Synced/Healthy at `29da87a`. No forced
+    sync and no manual prune.
+  - Harbor: ConfigMap `harbor-jobservice` `job_loggers` is `DB`. Deployment volume `job-logs` is `emptyDir`. The new
+    jobservice pod `harbor-jobservice-86d85c5fb5-nccfq` is 1/1 Running with no Multi-Attach event. PVC
+    `harbor/harbor-jobservice` was pruned by the sync, so the fallback delete was not needed.
+  - pgadmin: `spec.strategy` is `{"type":"Recreate"}`.
+  - PV / RBD cleanup: the guard printed exactly `Released harbor/harbor-jobservice`. The reclaim-policy patch was
+    denied by the auto-mode classifier, so the user ran it by hand:
+    `kubectl patch pv pvc-8d9c63fa-d836-48f6-b757-f5e1f537aae4 -p '{"spec":{"persistentVolumeReclaimPolicy":"Delete"}}'`.
+    Afterwards the PV is NotFound, no `csi-vol-5b3be6fd` image remains, `rbd ls replicapool` went 55 → 54, and the
+    trash is empty (it was empty before).
+  - Tests: `just test-suite cluster` passes 2/2 (includes `cluster-no-rollingupdate-with-rwo-pvc`).
+    `just test-suite harbor` passes 1/1. `just lint-yaml`: 228 files, 0 duplicate keys, 0 parse errors.
+    `just pods-unhealthy`: no unhealthy pods.
+  - Pending user check: open a GC or replication job log in the Harbor UI (Administration → Clean Up → GC Now) and
+    confirm it is read from the DB. Not triggered by the agent.
 
 ## Release notes (Phase 2)
 
