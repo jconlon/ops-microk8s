@@ -40,4 +40,18 @@ The Grafana admin password is no longer in this public repo; the live password i
   humans-only / never-run-by-agents note. Verified: jq logic on dummy Secrets (6 cases), `sh -n`, `just lint-yaml`,
   `just --list`; live `just test-suite loki` fails at the new pre-check as expected (Secret not yet created).
 - [x] release Phase 1 (commit)
-- [ ] user gate → teller run + rotation → release Phase 2 (push + verify)
+- [x] user gate → teller run + rotation → release Phase 2 (push + verify), 2026-12-05. Results:
+  - Pre-push guard: Secret `monitoring/grafana-admin-credentials` has `admin-user` (5 bytes) and `admin-password`
+    (25 bytes, non-empty). CR/LF count is 0 for both. No values were printed.
+  - Push: `29da87a..b2d8e5c` (includes `b39a57e`, #160). A hard refresh of `grafana` was needed.
+    `grafana` reached Synced/Healthy at `b2d8e5c`.
+  - Chart Secret `monitoring/grafana` is NotFound (pruned).
+  - Pod: `grafana-6847444dcb-wxszm` is 2/2 Running with 0 restarts. The Recreate rollout replaced
+    `grafana-6db74b6558-v2knl`. The PVC `pvc-9d65f904-cd39-4b2e-a805-e30212ba255c` is still Bound.
+  - Env refs (names and keys only): container `grafana` uses `GF_SECURITY_ADMIN_USER` and
+    `GF_SECURITY_ADMIN_PASSWORD` from `grafana-admin-credentials` (`admin-user`, `admin-password`). Sidecar
+    `grafana-sc-dashboard` uses `REQ_USERNAME` and `REQ_PASSWORD` from the same keys. The sidecar logged 0 401s in the last 15 min.
+  - https://grafana.verticon.com/api/health → 200.
+  - Tests: `just test-suite loki` PASS 1/1. `just test` PASS 18/18 (0 failed, 0 skipped). `just pods-unhealthy`: clean.
+  - Scanner part of #160 (the duplicate-key/secret scanner) moved to follow-up issue #163.
+  - Pending user check: in a browser, the old password fails and the new one works. Not done by the agent.
