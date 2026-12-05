@@ -25,7 +25,7 @@ Stop secrets from being committed to this public repo. The Grafana admin passwor
 - [x] documenter — CLAUDE.md (file tree: .gitleaks*, lint.nu, hooks/; Memories `just lint-yaml`/`lint-secrets`/`install-hooks`; new "Secret scanning" section: usage, finding handling, limits) and README.md (Development Tools lint lines); no docs/*.html page covers repo tooling, so none changed
 - [x] final review + audit — no blocking findings; tree, `--staged`, `--history` all 0 (exit 0), history scan ~3 s
 - [x] coder final polish — `--staged` `gitleaks:allow` warning prints clean paths (`core.quotePath=false`, fixed `a/`/`b/` prefixes against `diff.mnemonicPrefix`/`diff.noprefix`, `--no-textconv`, trailing TAB stripped for paths with spaces); `.gitleaks.toml` notes on known false positives (block-scalar prose, `${A}${B}`) and the quoted-only `{{ x }}literal` case; tree-mode chunking limit in scripts/README.md and CLAUDE.md
-- [x] release Phase 1 (commit)
+- [x] release Phase 1 (commit) — `92aa1af` (local, not pushed)
 - [ ] user gate → release Phase 2 (push; no ArgoCD app is affected)
 
 ## History scan results (2026-12-05, gitleaks 8.30.1, `--redact`; no values recorded)
