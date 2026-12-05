@@ -3,6 +3,20 @@ kind: Application
 metadata:
   name: grafana
   namespace: argocd
+  annotations:
+    # Some live fields are still owned by the pre-SSA client-side manager
+    # argocd-application-controller (operation Update, from before
+    # ServerSideApply=true). Example: the Deployment's
+    # spec.strategy.rollingUpdate — the chart never rendered it; old
+    # client-side apply wrote it back from the API-defaulted state. While that
+    # manager owns it, SSA cannot drop it, and the switch to strategy Recreate
+    # (monitoring/helm/grafana-only-values.yaml) fails with "rollingUpdate:
+    # Forbidden". This annotation moves those fields to argocd-controller so
+    # SSA can remove them. The migration is a one-time effect; the annotation
+    # is safe to leave in place. It also migrates the shared
+    # monitoring.coreos.com CRDs this app tracks — harmless, they end up under
+    # the same argocd-controller manager.
+    argocd.argoproj.io/client-side-apply-migration-manager: argocd-application-controller
 spec:
   project: default
   sources:
@@ -26,3 +40,9 @@ spec:
       - CreateNamespace=true
       - ServerSideApply=true
       - RespectIgnoreDifferences=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m

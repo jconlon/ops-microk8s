@@ -7,6 +7,16 @@ grafana:
   # Admin password (CHANGE THIS!)
   adminPassword: "openebs-admin-secure-password"
 
+  # Recreate, not the chart default RollingUpdate: the PVC below is
+  # ReadWriteOnce (one replica), so a rolling update starts the new pod while
+  # the old one still holds the volume and the new pod hangs in Init with
+  # "Multi-Attach error ... already used by pod(s)". Recreate stops the old pod
+  # first (brief downtime on every rollout). Rolling this out needs the
+  # client-side-apply-migration-manager annotation in
+  # argoCD-apps/monitoring/grafana-app.yaml.
+  deploymentStrategy:
+    type: Recreate
+
   # Persistence using Rook/Ceph for dashboard data
   persistence:
     enabled: true
