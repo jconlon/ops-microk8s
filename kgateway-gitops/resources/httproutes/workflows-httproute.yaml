@@ -24,6 +24,16 @@ spec:
           kind: Service
           group: ""
           weight: 1
+      # HSTS (issue #152): with --auth-mode=client the UI keeps "Bearer <token>"
+      # in a browser cookie; tell browsers never to talk to this host over
+      # plain HTTP, so the cookie is not sent in clear text. No includeSubDomains:
+      # this route only speaks for workflows.verticon.com.
+      filters:
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            set:
+              - name: Strict-Transport-Security
+                value: "max-age=31536000"
       # argo-server's UI holds long-lived SSE watches (/api/v1/workflow-events/,
       # event-sources, sensors) and log streams; Envoy's 15s default route
       # timeout reset them at exactly 15s (issue #149). "0s" disables the

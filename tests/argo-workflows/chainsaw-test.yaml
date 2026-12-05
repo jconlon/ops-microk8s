@@ -140,15 +140,70 @@ spec:
               status:
                 (availableReplicas >= `1`): true
 
-    - name: argo-workflows-service-has-ip
-      description: Argo Workflows server LoadBalancer service has MetalLB IP 192.168.0.209
+    - name: argo-workflows-service-cluster-ip
+      description: argo-server Service is ClusterIP only, with no MetalLB IP (kgateway is the only entry point, issue #152)
       try:
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: Service
+              metadata:
+                name: argo-workflows-server
+                namespace: argo-workflows
+              spec:
+                type: ClusterIP
         - script:
             content: |
-              IP=$(kubectl get svc argo-workflows-server -n argo-workflows \
-                -o jsonpath='{.status.loadBalancer.ingress[0].ip}' 2>/dev/null)
-              [ "$IP" = "192.168.0.209" ] || { echo "Expected 192.168.0.209, got: $IP"; exit 1; }
-              echo "MetalLB IP confirmed: $IP"
+              LB=$(kubectl get svc argo-workflows-server -n argo-workflows \
+                -o jsonpath='{.status.loadBalancer.ingress}{.spec.loadBalancerIP}' 2>/dev/null)
+              [ -z "$LB" ] || { echo "argo-workflows-server still has a LoadBalancer IP: $LB"; exit 1; }
+              NP=$(kubectl get svc argo-workflows-server -n argo-workflows \
+                -o jsonpath='{.spec.ports[*].nodePort}' 2>/dev/null)
+              [ -z "$NP" ] || { echo "argo-workflows-server still has a NodePort: $NP"; exit 1; }
+              echo "argo-workflows-server is ClusterIP with no LoadBalancer IP and no NodePort"
+
+    - name: argo-workflows-old-nodeport-closed
+      description: The former NodePort 32056 no longer answers on any node (it bypassed kgateway, issue #152)
+      try:
+        - script:
+            timeout: 60s
+            content: |
+              # 32056 was the NodePort of the old LoadBalancer Service.
+              # If another Service (not argo-workflows-server) now owns 32056, an answer would be that
+              # Service, not argo-server: skip (the nodePort assertion on
+              # argo-workflows-server in the previous step stays authoritative).
+              OWNER=$(kubectl get svc -A \
+                -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name} {.spec.ports[*].nodePort}{"\n"}{end}' \
+                | awk '$1 != "argo-workflows/argo-workflows-server" { for (i = 2; i <= NF; i++) if ($i == "32056") print $1 }')
+              if [ -n "$OWNER" ]; then
+                echo "SKIP: NodePort 32056 is now allocated to: $OWNER (argo-workflows-server has no NodePort, asserted above)"
+                exit 0
+              fi
+              # Probe every node's InternalIP in parallel. Per node, by curl exit:
+              #   7 (connection refused)  -> closed (definitive)
+              #   any HTTP status (!=000) -> still open: FAIL
+              #   timeout (28) / other    -> inconclusive: WARNING
+              # At least one node must prove the port closed.
+              IPS=$(kubectl get nodes \
+                -o jsonpath='{range .items[*]}{.status.addresses[?(@.type=="InternalIP")].address}{" "}{end}')
+              [ -n "$IPS" ] || { echo "no node InternalIPs found"; exit 1; }
+              RES=$(for ip in $IPS; do
+                      ( C=$(curl -s -o /dev/null -m5 -w "%{http_code}" "http://$ip:32056/" 2>/dev/null)
+                        echo "$ip $? $C" ) &
+                    done; wait)
+              OPEN=""; CLOSED=""; UNSURE=""
+              while read -r ip rc code; do
+                [ -n "$ip" ] || continue
+                if [ "$code" != "000" ]; then OPEN="$OPEN $ip(HTTP $code)"
+                elif [ "$rc" = "7" ]; then CLOSED="$CLOSED $ip"
+                else UNSURE="$UNSURE $ip(curl exit $rc)"; echo "WARNING: $ip:32056 inconclusive (curl exit $rc)"
+                fi
+              done <<EOF
+              $RES
+              EOF
+              [ -z "$OPEN" ] || { echo "FAIL: NodePort 32056 still open on:$OPEN"; exit 1; }
+              [ -n "$CLOSED" ] || { echo "FAIL: no node proved 32056 closed (all inconclusive:$UNSURE)"; exit 1; }
+              echo "NodePort 32056 refused on:$CLOSED${UNSURE:+ (inconclusive:$UNSURE)}"
 
     - name: argo-workflows-s3-credentials-exist
       description: argo-workflows-s3-credentials secret exists with non-empty access key
@@ -183,13 +238,60 @@ spec:
                 || { echo "harbor-credentials secret missing or does not reference registry.verticon.com"; exit 1; }
               echo "harbor-credentials secret present"
 
-    - name: argo-workflows-api-responsive
-      description: Argo Workflows API responds at the MetalLB IP
+    - name: argo-workflows-ui-token-exists
+      description: argo-ui ServiceAccount token Secret is populated (UI/API login for --auth-mode=client, issue #152)
+      try:
+        - script:
+            content: |
+              # Count bytes only; the token value is never held in a variable.
+              LEN=$(kubectl get secret argo-ui.service-account-token -n argo-workflows \
+                -o jsonpath='{.data.token}' 2>/dev/null | wc -c)
+              [ "$LEN" -gt 0 ] || { echo "argo-ui.service-account-token missing or not populated"; exit 1; }
+              echo "argo-ui token Secret present"
+
+    - name: argo-workflows-api-rejects-unauthenticated
+      description: argo-server API via kgateway returns 401 without a token (--auth-mode=client, issue #152)
       try:
         - script:
             timeout: 30s
             content: |
-              RESULT=$(curl -sf http://192.168.0.209:2746/api/v1/version 2>/dev/null)
-              echo "$RESULT" | grep -q '"version"' \
-                || { echo "Argo Workflows API not responding: $RESULT"; exit 1; }
-              echo "Argo Workflows API confirmed: $RESULT"
+              STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
+                --resolve workflows.verticon.com:443:192.168.0.224 \
+                https://workflows.verticon.com/api/v1/workflows/argo-workflows)
+              [ "$STATUS" = "401" ] || { echo "Expected 401 without a token, got: $STATUS"; exit 1; }
+              echo "Unauthenticated API request rejected: $STATUS"
+
+    - name: argo-workflows-api-rejects-invalid-token
+      description: argo-server API via kgateway rejects a malformed Bearer token (--auth-mode=client, issue #152)
+      try:
+        - script:
+            timeout: 30s
+            content: |
+              # The K8s API server rejects the token as unauthenticated and
+              # argo-server maps that to 401; 403 is accepted too, as both mean
+              # rejected. Anything else (200, 5xx) fails.
+              STATUS=$(printf 'Authorization: Bearer not-a-real-token\n' \
+                | curl -s -o /dev/null -w "%{http_code}" -H @- \
+                    --resolve workflows.verticon.com:443:192.168.0.224 \
+                    https://workflows.verticon.com/api/v1/workflows/argo-workflows)
+              [ "$STATUS" = "401" ] || [ "$STATUS" = "403" ] \
+                || { echo "Expected 401/403 with an invalid token, got: $STATUS"; exit 1; }
+              echo "Invalid-token API request rejected: $STATUS"
+
+    - name: argo-workflows-api-accepts-ui-token
+      description: argo-server API via kgateway returns 200 with the argo-ui Bearer token
+      try:
+        - script:
+            timeout: 30s
+            content: |
+              # The header goes to curl on stdin (-H @-): the token never
+              # appears in argv, a variable or the output.
+              STATUS=$({ printf 'Authorization: Bearer '
+                         kubectl get secret argo-ui.service-account-token -n argo-workflows \
+                           -o jsonpath='{.data.token}' | base64 -d
+                         printf '\n'; } \
+                | curl -s -o /dev/null -w "%{http_code}" -H @- \
+                    --resolve workflows.verticon.com:443:192.168.0.224 \
+                    https://workflows.verticon.com/api/v1/workflows/argo-workflows)
+              [ "$STATUS" = "200" ] || { echo "Expected 200 with the argo-ui token, got: $STATUS"; exit 1; }
+              echo "Authenticated API request accepted: $STATUS"

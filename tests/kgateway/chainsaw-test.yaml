@@ -304,6 +304,43 @@ spec:
               [ "$STATUS" = "200" ] || [ "$STATUS" = "302" ] || \
                 { echo "Expected 200/302, got: $STATUS"; exit 1; }
               echo "Argo Workflows reachable via Gateway: $STATUS"
+    - name: workflows-http-redirects-to-https
+      # Issue #152: the UI keeps "Bearer <token>" in a cookie, so plain HTTP
+      # must redirect to HTTPS (HTTPRoute workflows-http-redirect on the
+      # Gateway's port-80 listener) instead of 404ing.
+      try:
+        - assert:
+            resource:
+              apiVersion: gateway.networking.k8s.io/v1
+              kind: HTTPRoute
+              metadata:
+                name: workflows-http-redirect
+                namespace: argo-workflows
+              status:
+                (parents[0].conditions[?type == 'Accepted'].status | [0]): "True"
+        - script:
+            timeout: 30s
+            content: |
+              OUT=$(curl -s -o /dev/null -m10 -w "%{http_code} %{redirect_url}" \
+                --resolve workflows.verticon.com:80:192.168.0.224 \
+                http://workflows.verticon.com/workflows)
+              case "$OUT" in
+                "301 https://workflows.verticon.com/workflows") echo "HTTP redirects to HTTPS: $OUT" ;;
+                *) echo "Expected '301 https://workflows.verticon.com/workflows', got: $OUT"; exit 1 ;;
+              esac
+    - name: workflows-hsts-header
+      # Issue #152: ResponseHeaderModifier on the workflows HTTPRoute sets HSTS.
+      try:
+        - script:
+            timeout: 30s
+            content: |
+              HSTS=$(curl -s -o /dev/null -m10 -D - \
+                --resolve workflows.verticon.com:443:192.168.0.224 \
+                https://workflows.verticon.com/ | tr -d '\r' \
+                | grep -i '^strict-transport-security:')
+              echo "$HSTS" | grep -qi 'max-age=31536000' \
+                || { echo "Strict-Transport-Security max-age=31536000 missing, got: '$HSTS'"; exit 1; }
+              echo "HSTS present: $HSTS"
     - name: events-certificate-ready
       try:
         - assert:

@@ -259,8 +259,9 @@ Static files on mullet's local disk (no Kubernetes involved at all)
 <p>
   <a href="https://kgateway.dev">kgateway</a> (CNCF sandbox, Envoy-based, formerly Gloo Gateway) runs
   in the <code>kgateway-system</code> namespace. A single <code>Gateway</code> resource
-  (<code>cluster-gateway</code>) holds one shared HTTP listener (port 80, redirect-only — not used
-  for ACME) plus one HTTPS listener <strong>per migrated hostname</strong> (SNI-routed, each with its
+  (<code>cluster-gateway</code>) holds one shared HTTP listener (port 80, not used for ACME; only
+  <code>workflows.verticon.com</code> has a route on it — a 301 → HTTPS redirect, <a href="https://github.com/jconlon/ops-microk8s/issues/152">#152</a> — so
+  every other hostname still gets a 404 on plain HTTP, a gateway-wide follow-up) plus one HTTPS listener <strong>per migrated hostname</strong> (SNI-routed, each with its
   own <code>tls.certificateRefs</code>). One <code>HTTPRoute</code> per service attaches to the
   matching listener and routes to that service's backend <code>Service</code>.
 </p>
@@ -312,6 +313,8 @@ Static files on mullet's local disk (no Kubernetes involved at all)
   <code>192.168.0.224</code> is the single shared IP for the kgateway <code>Gateway</code>'s Service;
   every other IP in the pool is still one-per-service (Caddy-fronted HTTP(S) services, or raw TCP
   services like PostgreSQL/S3/Kafka that don't go through either proxy).
+  <code>192.168.0.209</code> (the old plain-HTTP Argo Workflows LB) is free again: argo-server is
+  ClusterIP and reachable only through kgateway (<a href="https://github.com/jconlon/ops-microk8s/issues/152">#152</a>).
 </p>
 
 <!-- ── Adding a new service ───────────────────────────────────────── -->
@@ -432,7 +435,7 @@ listener, etc.), or an HTTP(S) service that for some reason still needs the old 
     <tr><td><code>grafana.verticon.com</code></td><td>Grafana</td></tr>
     <tr><td><code>loki.verticon.com</code></td><td>Loki gateway</td></tr>
     <tr><td><code>registry.verticon.com</code></td><td>Harbor</td></tr>
-    <tr><td><code>workflows.verticon.com</code></td><td>Argo Workflows</td></tr>
+    <tr><td><code>workflows.verticon.com</code></td><td>Argo Workflows (bearer token required — <code>ops argo token</code>; <code>http://</code> redirects to HTTPS; <a href="https://github.com/jconlon/ops-microk8s/issues/152">#152</a>)</td></tr>
     <tr><td><code>events.verticon.com</code></td><td>Argo Events webhook (<code>POST /push</code> only; bearer token required, #141 — see <a href="ci-webhook-auth.html">CI Webhook Authentication</a>)</td></tr>
     <tr><td><code>argocd.verticon.com</code></td><td>ArgoCD</td></tr>
     <tr><td><code>freshrss.verticon.com</code></td><td>FreshRSS</td></tr>

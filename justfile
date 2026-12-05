@@ -81,6 +81,10 @@ gpu-pods:
 argo-status:
     kubectl get pods -n argo-workflows -o wide
 
+# Copy "Bearer <token>" for the Argo Workflows UI login to the clipboard (never printed)
+argo-token:
+    ops argo token
+
 # End-to-end CI pipeline validation: Kaniko build -> Harbor checks -> PR check -> cleanup
 # (3–10 min; run after CI pipeline changes). Steps and prerequisites: `ops ci build-e2e --help`
 test-build-e2e:

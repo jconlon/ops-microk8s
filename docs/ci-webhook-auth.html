@@ -387,7 +387,7 @@ stat -c %a ~/.config/verticon/argo-events-token</pre>
     <tr>
       <td><a href="https://github.com/jconlon/ops-microk8s/issues/144">#144</a></td>
       <td>RBAC is not enforced (<code>AlwaysAllow</code>).</td>
-      <td>Every ServiceAccount token is effectively cluster-admin. See <a href="#rbac">above</a>.</td>
+      <td>Every ServiceAccount token is effectively cluster-admin — including the Argo Workflows UI login token (<code>argo-ui</code>, <a href="https://github.com/jconlon/ops-microk8s/issues/152">#152</a>). See <a href="#rbac">above</a>.</td>
     </tr>
     <tr>
       <td><a href="https://github.com/jconlon/ops-microk8s/issues/145">#145</a></td>

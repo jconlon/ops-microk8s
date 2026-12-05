@@ -1,0 +1,149 @@
+# Login identity for the Argo Workflows UI/API (issue #152).
+#
+# argo-server runs with --auth-mode=client (argo-workflows-gitops/helm/
+# argo-workflows-values.yaml): every request to https://workflows.verticon.com
+# must carry `Authorization: Bearer <K8s token>`, and argo-server talks to the
+# K8s API with that token. This file declares a dedicated ServiceAccount for
+# human UI use, its long-lived token Secret and the RBAC the UI needs.
+#
+# Get the token (copies "Bearer <token>" to the clipboard, never prints it):
+#   ops argo token
+# then paste it into the UI login box.
+#
+# The token controller fills in data.token / ca.crt / namespace of the Secret;
+# no secret material lives in git.
+# See https://argo-workflows.readthedocs.io/en/latest/access-token/
+#
+# Rotation: delete the Secret
+#   kubectl delete secret argo-ui.service-account-token -n argo-workflows
+# ArgoCD selfHeal recreates it with a fresh token; the old one stops working.
+# Then re-run `ops argo token` and log in again.
+#
+# Caveats:
+#   - Until RBAC is enforced (#144, API server runs AlwaysAllow) ANY valid
+#     cluster token is accepted with full power; the Role below only takes
+#     effect once #144 lands.
+#   - The token is bound to the SA's UID: if the SA is recreated, delete the
+#     Secret so it is reissued.
+#   - Do NOT add a `secrets:` list to the ServiceAccount.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: argo-ui
+  namespace: argo-workflows
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: argo-ui.service-account-token
+  namespace: argo-workflows
+  annotations:
+    kubernetes.io/service-account.name: argo-ui
+type: kubernetes.io/service-account-token
+---
+# Namespaced UI permissions: browse, submit, resubmit, retry, stop, suspend,
+# resume, terminate and delete workflows, manage templates and cron workflows,
+# read pod logs and events (pods: delete too, which retry needs; pod logs and
+# events stay read-only). Narrower than Argo's argo-aggregate-to-edit role:
+# no deletecollection, no workflows/finalizers, and the controller-owned
+# workflowtaskresults / workfloweventbindings are read-only.
+#
+# Not granted (revisit with #144): artifact download from the UI. In client
+# mode argo-server opens the artifact repository with the caller's token, so
+# it may also need `get` on Secret argo-workflows-s3-credentials (the S3 keys
+# in artifactRepository). The v3.6 docs do not state this; while RBAC is not
+# enforced it cannot be tested. If downloads fail with "secrets ... forbidden"
+# after #144, add a rule: secrets, verbs [get], resourceNames
+# [argo-workflows-s3-credentials].
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: argo-ui
+  namespace: argo-workflows
+rules:
+  # pods: delete is needed for retry — in client mode argo-server's
+  # RetryWorkflow deletes the retried nodes' pods with the caller's token.
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, watch, delete]
+  - apiGroups: [""]
+    resources: [pods/log, events]
+    verbs: [get, list, watch]
+  - apiGroups: [argoproj.io]
+    resources: [workflows, workflowtemplates, cronworkflows]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [argoproj.io]
+    resources: [workflowtaskresults, workfloweventbindings]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: argo-ui
+  namespace: argo-workflows
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: argo-ui
+subjects:
+  - kind: ServiceAccount
+    name: argo-ui
+    namespace: argo-workflows
+---
+# Read-only view of Argo Events for the UI's Event Sources, Sensors and Event
+# Flow pages (the EventSource/Sensor pods' logs are read from argo-events too).
+# Read-only on purpose: event sources and sensors are managed via GitOps
+# (argo-events-gitops/), so once #144 enforces RBAC the UI's create/edit
+# EventSource/Sensor buttons will return 403 — that is intended.
+# The argo-workflows-templates Application (project default, all destinations
+# allowed) creates these in argo-events, which already exists.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: argo-ui
+  namespace: argo-events
+rules:
+  - apiGroups: [argoproj.io]
+    resources: [eventsources, sensors, eventbus]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [pods, pods/log]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: argo-ui
+  namespace: argo-events
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: argo-ui
+subjects:
+  - kind: ServiceAccount
+    name: argo-ui
+    namespace: argo-workflows
+---
+# ClusterWorkflowTemplates are cluster-scoped (image-build-push): read-only, so
+# the UI can list them and submit workflows from them.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: argo-ui-clusterworkflowtemplates
+rules:
+  - apiGroups: [argoproj.io]
+    resources: [clusterworkflowtemplates]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: argo-ui-clusterworkflowtemplates
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: argo-ui-clusterworkflowtemplates
+subjects:
+  - kind: ServiceAccount
+    name: argo-ui
+    namespace: argo-workflows

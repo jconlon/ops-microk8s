@@ -1,6 +1,7 @@
 #!/usr/bin/env nu
 
 source scripts/alertmanager.nu
+source scripts/argo.nu
 source scripts/argocd.nu
 source scripts/backup.nu
 source scripts/ci.nu

@@ -1,7 +1,12 @@
 # Argo Workflows — cluster-native CI pipeline engine
-# UI at https://workflows.verticon.com (Caddy → 192.168.0.209:2746)
+# UI/API at https://workflows.verticon.com only: kgateway (192.168.0.224)
+#   → argo-workflows-server:2746 (ClusterIP, no MetalLB IP; issue #152)
 # Artifact storage: Ceph RGW S3 (bucket: argo-artifacts)
-# Auth: server mode (LAN-internal, no token required)
+# Auth: client mode — every UI/API request needs `Authorization: Bearer <K8s token>`.
+#   Use the argo-ui SA token (argo-workflows-gitops/templates/argo-ui-token.yaml):
+#   `ops argo token` copies "Bearer <token>" to the clipboard for the UI login box.
+#   The argo CLI, `ops ci` and the git-push Sensor use kube mode (K8s API), not argo-server.
+#   Never add `server` to authModes: it means no authentication.
 
 crds:
   install: true
@@ -27,13 +32,9 @@ workflow:
 server:
   enabled: true
   authModes:
-    - server
-  extraArgs:
-    - --auth-mode=server
-  serviceType: LoadBalancer
+    - client
+  serviceType: ClusterIP
   servicePort: 2746
-  serviceAnnotations:
-    metallb.universe.tf/loadBalancerIPs: 192.168.0.209
 
 useStaticCredentials: true
 artifactRepository:

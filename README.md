@@ -353,6 +353,31 @@ kubectl create secret generic harbor-s3-credentials \
 
 [Argo Workflows](https://argoproj.github.io/workflows/) is the cluster's CI engine, deployed in the `argo-workflows` namespace and accessible at https://workflows.verticon.com (via kgateway, shared MetalLB IP `192.168.0.224` — see "Adding a New DNS Name for a Service").
 
+### Logging in to the UI (issue #152)
+
+argo-server's Service `argo-workflows-server` is ClusterIP and runs with `--auth-mode=client`. The only way in is https://workflows.verticon.com through kgateway. The old plain-HTTP LoadBalancer `192.168.0.209:2746` (and NodePort 32056 on every node) is gone, and `.209` is free in the MetalLB pool. `http://workflows.verticon.com` redirects (301) to HTTPS, and responses carry an HSTS header.
+
+Every UI/API request needs `Authorization: Bearer <K8s token>`. To log in:
+
+```bash
+ops argo token     # or: just argo-token
+```
+
+This copies `Bearer <token>` to the clipboard for a single paste (xclip `-loops 1`) and never prints it. Paste it into the token box on the UI login page; run it again if you need a second paste.
+
+- **Token source**: Secret `argo-workflows/argo-ui.service-account-token` of the dedicated ServiceAccount `argo-ui` (`argo-workflows-gitops/templates/argo-ui-token.yaml`). Kubernetes fills in the token and ArgoCD manages the Secret; it is not in GSM or teller.
+- **Rotate**: `kubectl delete secret argo-ui.service-account-token -n argo-workflows`. ArgoCD recreates it with a new token and the old one stops working. Run `ops argo token` again and log in again.
+
+> **Warning:** until #144 (Kubernetes RBAC not enforced — the API server runs AlwaysAllow) is fixed, this token is effectively **cluster-admin and never expires**. Treat it like a root credential and rotate it after any suspected exposure. Client mode accepts any valid cluster token. The `argo-ui` Roles (argo-workflows: workflow/template/cron-workflow CRUD, pod logs and events read; argo-events: event sources/sensors/eventbus read; ClusterWorkflowTemplates read) only take effect once #144 lands. Artifact download from the UI may then need extra RBAC (revisit with #144).
+
+**CLI and automation are unaffected.** The `argo` CLI, `ops ci`, `just test-build-e2e` and the git-push Sensor run in kube mode (straight to the K8s API via kubeconfig or ServiceAccount), not through argo-server; no `ARGO_SERVER` is needed. To use the CLI through the gateway instead:
+
+```bash
+ARGO_SERVER=workflows.verticon.com:443 ARGO_SECURE=true ARGO_HTTP1=true ARGO_TOKEN='Bearer <token>' argo list -n argo-workflows
+```
+
+`ARGO_HTTP1=true` is required through Envoy.
+
 ### image-build-push ClusterWorkflowTemplate
 
 The primary CI primitive is the `image-build-push` ClusterWorkflowTemplate. It builds container images using Kaniko and pushes them to Harbor. Being cluster-scoped, it is callable from any namespace without duplication.
@@ -410,6 +435,7 @@ Builds are also triggered on `git push` via the Argo Events webhook at https://e
 ```bash
 just test-build-e2e     # Full end-to-end CI pipeline test (Kaniko build → Harbor push → cleanup)
 just argo-status        # Show Argo Workflows pod status
+just argo-token         # Copy "Bearer <token>" for the UI login to the clipboard (never printed)
 ```
 
 ---
@@ -774,8 +800,9 @@ ops-microk8s/
 4. **Add a Cloudflare A record** pointing at `192.168.0.224` (DNS only, not proxied) — same as before, just a different target IP.
 5. Commit and push — ArgoCD auto-syncs `kgateway-resources-app` and `cert-manager-resources-app` (both watch subdirectories, `directory.recurse: true` required). Verify: `kubectl get httproute,certificate -A` and `curl --resolve <service>.verticon.com:443:192.168.0.224 https://<service>.verticon.com/`.
 
-Two gotchas found the hard way during the migration (see the plan doc's Task 5 guidance):
+Gotchas (the first and last were found the hard way during the migration — see the plan doc's Task 5 guidance):
 - kgateway routes HTTPS listeners by **TLS SNI**, not just the HTTP `Host` header — `curl -H "Host: ..."` against the raw Gateway IP gets a TLS-level connection reset; use `--resolve <host>:443:192.168.0.224` instead.
+- The shared port-80 `http` listener has only one route: `workflows-http-redirect` (301 → HTTPS for `workflows.verticon.com`, #152). Every other hostname gets a 404 on plain HTTP rather than a redirect — a gateway-wide follow-up. For a new service that needs the redirect, copy `kgateway-gitops/resources/httproutes/workflows-http-redirect-httproute.yaml`.
 - This machine's local DNS resolver caches the old A record for its TTL after a Cloudflare change — a `curl`/`dig` run here right after a cutover may show a stale answer for up to ~1-2 minutes. Public resolvers (`dig @1.1.1.1`) reflect the change immediately; real end users are unaffected since their own resolvers aren't warmed with the stale answer.
 
 ### For a non-HTTP(S) / raw TCP service
@@ -796,7 +823,7 @@ Caddy no longer fronts any cluster service — it's kept running only for mullet
 | Grafana        | https://grafana.verticon.com       |
 | Loki           | https://loki.verticon.com          |
 | Harbor (registry) | https://registry.verticon.com   |
-| Argo Workflows | https://workflows.verticon.com     |
+| Argo Workflows | https://workflows.verticon.com — UI/API need a bearer token from `ops argo token` (#152); `http://` redirects to HTTPS |
 | Argo Events    | https://events.verticon.com/push — git-push webhook, `Authorization: Bearer <token>` required (401 without; #141); payload, token and hook: `scripts/hooks/README.md`; why and token lifecycle: [CI Webhook Authentication](docs/ci-webhook-auth.html) |
 | ArgoCD         | https://argocd.verticon.com        |
 | FreshRSS       | https://freshrss.verticon.com      |

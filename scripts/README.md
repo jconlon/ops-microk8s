@@ -7,6 +7,7 @@ Operational scripts for the MicroK8s cluster. NuShell scripts are invoked via th
 ```
 scripts/
 ├── alertmanager.nu              # Alertmanager polling + notify-send desktop alerts (nushell)
+├── argo.nu                      # Argo Workflows UI login token (nushell)
 ├── argocd.nu                    # ArgoCD management commands (nushell)
 ├── backup.nu                    # Restic backup timer + snapshot status (nushell)
 ├── ci.nu                        # CI pipeline end-to-end check + Argo Events status (nushell)
@@ -203,6 +204,20 @@ ops kafka schema-versions atom.entries-value
 ```
 
 ---
+
+### argo.nu
+
+Argo Workflows UI/API commands (issue #152). argo-server runs with `--auth-mode=client`, so the UI at https://workflows.verticon.com asks for a Kubernetes bearer token.
+
+| Command | Description |
+|---|---|
+| `ops argo token` | Copy `Bearer <token>` for the `argo-ui` ServiceAccount (Secret `argo-workflows/argo-ui.service-account-token`) to the clipboard. Serves a single paste (xclip `-loops 1`); the token is never printed |
+
+```bash
+ops argo token      # just argo-token — then paste into the UI login box
+```
+
+The `argo` CLI does not need this: it runs in kube mode with your kubeconfig. Rotate the token by deleting the Secret (ArgoCD recreates it), then run `ops argo token` again. Until #144 (RBAC not enforced) is fixed the token is effectively cluster-admin and never expires — treat it like a root credential. See README.md's "Logging in to the UI".
 
 ### argocd.nu
 
@@ -598,6 +613,8 @@ mc mb ceph/argo-artifacts
 > will fail with `exit code 64: The specified bucket does not exist` (issue #58).
 
 After deploying, expose it via kgateway (see README.md's "Adding a New DNS Name for a Service" — as of issue #108, no longer a Caddy proxy entry): add a `Certificate` + Gateway HTTPS listener + `HTTPRoute` for `workflows.verticon.com`, and a Cloudflare A record pointing at the shared kgateway IP `192.168.0.224`.
+
+argo-server's Service is ClusterIP with `--auth-mode=client` (issue #152): there is no MetalLB IP, and the UI login needs the token from `ops argo token`.
 
 #### Harbor robot account (for image push/pull in workflows)
 
