@@ -15,6 +15,7 @@ scripts/
 ├── freshrss.nu                  # FreshRSS database access (nushell)
 ├── github.nu                    # GitHub issue viewer for this repo (nushell)
 ├── kafka.nu                     # Schema registry queries via Apicurio ccompat API (nushell)
+├── lint.nu                      # Repo lint: duplicate YAML mapping keys, `ops lint yaml` / `just lint-yaml` (nushell, #162)
 ├── loki.nu                      # Loki syslog/journal queries (nushell)
 ├── decode_atom_entries.py       # Avro decoder for the Ceph atom-entries bucket, used by freshrss.nu update-review
 ├── test_decode_atom_entries.py  # pytest unit tests for decode_atom_entries.py
@@ -201,6 +202,18 @@ Schema registry queries against Apicurio Registry's Confluent-compatible API (`h
 ops kafka schema-list
 ops kafka schema-get atom.entries-value
 ops kafka schema-versions atom.entries-value
+```
+
+---
+
+### lint.nu
+
+| Command | Description |
+|---|---|
+| `ops lint yaml [paths...]` | Parse every tracked or untracked-not-ignored `*.yaml`/`*.yml` (or the given paths) with nushell's `from yaml`, which rejects duplicate mapping keys; prints `file:line:key` and exits 1 on any duplicate. Multi-document files are fine. A file that does not parse (or is not UTF-8) also fails the lint and is listed as `parse error: file:line: kind` (parser error kind and line only, never file text); a path argument that does not exist prints one error line and exits 1. Real Helm templates (bare `{{ }}`) can be skipped in the no-arg run by adding their repo-relative path to `LINT_YAML_EXCLUDE` in `lint.nu` (empty today). Only the first duplicate per file is reported |
+
+```bash
+ops lint yaml                  # just lint-yaml
 ```
 
 ---

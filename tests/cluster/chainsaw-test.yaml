@@ -149,3 +149,54 @@ spec:
               echo "$RESULT" | grep -q "^FAIL" && FAIL=1
             done
             exit $FAIL
+
+---
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: cluster-no-rollingupdate-with-rwo-pvc
+spec:
+  description: No single-replica Deployment uses RollingUpdate while mounting a ReadWriteOnce or ReadWriteOncePod PVC (issues #161, #162)
+  concurrent: false
+  steps:
+  - name: no-rollingupdate-with-rwo-pvc
+    description: >-
+      Such a rollout deadlocks — the new pod hangs on "Multi-Attach error"
+      while the old pod holds the volume (Grafana, #154). Fix it with strategy
+      Recreate, or drop the PVC (Harbor jobservice now logs to the DB, #162).
+      Generic ephemeral volumes are not checked: each pod gets its own PVC.
+    try:
+      - script:
+          timeout: 60s
+          content: |
+            # Allowlist "namespace/deployment" entries (space-separated) that
+            # legitimately need RollingUpdate with an RWO PVC — say why next to each.
+            ALLOW=""
+            TMP=$(mktemp -d) || exit 1
+            trap 'rm -rf "$TMP"' EXIT
+            kubectl get pvc -A -o json > "$TMP/pvc.json" || { echo "FAIL: cannot list PVCs"; exit 1; }
+            kubectl get deploy -A -o json > "$TMP/deploy.json" || { echo "FAIL: cannot list Deployments"; exit 1; }
+            # Files, not --argjson: the cluster-wide JSON exceeds the argv limit.
+            BAD=$(jq -rn --slurpfile pvcs "$TMP/pvc.json" --slurpfile deps "$TMP/deploy.json" --arg allow "$ALLOW" '
+              ([$pvcs[0].items[]
+                | select(.spec.accessModes // [] | any(. == "ReadWriteOnce" or . == "ReadWriteOncePod"))
+                | "\(.metadata.namespace)/\(.metadata.name)"]) as $rwo
+              | ($allow | split(" ") | map(select(. != ""))) as $ok
+              | $deps[0].items[]
+              | select((.spec.strategy.type // "RollingUpdate") == "RollingUpdate")
+              | select((.spec.replicas // 1) <= 1)
+              | .metadata.namespace as $ns
+              | "\($ns)/\(.metadata.name)" as $id
+              | select(($ok | index($id)) | not)
+              | [.spec.template.spec.volumes[]?
+                 | .persistentVolumeClaim.claimName // empty
+                 | "\($ns)/\(.)"
+                 | select(. as $c | $rwo | index($c))] as $hits
+              | select($hits | length > 0)
+              | "\($id) mounts RWO PVC(s) \($hits | join(","))"') \
+              || { echo "FAIL: jq error"; exit 1; }
+            if [ -n "$BAD" ]; then
+              echo "$BAD" | sed 's/^/FAIL RollingUpdate + RWO: /'
+              exit 1
+            fi
+            echo "PASS: no RollingUpdate Deployment mounts an RWO PVC"

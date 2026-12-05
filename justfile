@@ -19,6 +19,10 @@ test-suite suite:
 test-verbose:
     chainsaw test tests/ --verbose
 
+# Fail on duplicate mapping keys in any repo YAML file (issue #162; no cluster access)
+lint-yaml:
+    ops lint yaml
+
 # Run unit tests for the scripts/ Python helpers (e.g. decode_atom_entries.py)
 test-freshrss-scripts:
     python3 -m pytest scripts/test_decode_atom_entries.py -v

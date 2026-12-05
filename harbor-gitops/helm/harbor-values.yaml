@@ -36,6 +36,7 @@ persistence:
     registry:
       storageClass: rook-ceph-block
       size: 5Gi
+    # Unused while jobservice.jobLoggers has no "file" entry (#162).
     jobservice:
       jobLog:
         storageClass: rook-ceph-block
@@ -63,11 +64,6 @@ persistence:
 trivy:
   enabled: true
 
-# Jobservice uses in-memory log to avoid PVC
-jobservice:
-  jobLoggers:
-    - database
-
 # Prefer worker nodes (gold/squid/puffer/carp) over mullet (desktop/control-plane
 # node with constrained root disk that caused DiskPressure evictions — see issue #78)
 x-avoid-mullet-affinity: &avoid-mullet
@@ -93,13 +89,19 @@ portal:
 core:
   replicas: 1
   affinity: *avoid-mullet
+# Job logs go to the Harbor database (production-postgresql), not to files
+# (#161/#162). Harbor's log sweeper removes them per its retention, and the
+# CNPG backups cover them. With no "file" logger the chart renders no
+# harbor-jobservice PVC and mounts an emptyDir for job-logs, so the RWO
+# rollout deadlock (#161) cannot happen and the chart-default RollingUpdate
+# stays — harbor-registry keeps zero-downtime rollouts. Keep only ONE
+# jobservice: key in this file: a duplicate silently replaces the earlier
+# block (that is how jobLoggers was ignored before #162).
 jobservice:
+  jobLoggers:
+    - database
   replicas: 1
   affinity: *avoid-mullet
-  # RWO PVC requires Recreate to avoid rolling-update deadlock (old pod must
-  # release the volume before the new pod can mount it on a different node)
-  strategy:
-    type: Recreate
 registry:
   replicas: 1
   affinity: *avoid-mullet

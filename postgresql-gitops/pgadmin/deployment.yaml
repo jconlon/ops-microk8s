@@ -9,6 +9,15 @@ metadata:
     app.kubernetes.io/part-of: postgresql
 spec:
   replicas: 1
+  # Recreate, not the default RollingUpdate (#161): pgadmin-data is a
+  # ReadWriteOnce PVC, so a rolling update starts the new pod while the old one
+  # still holds the volume and the new pod hangs with "Multi-Attach error ...
+  # already used by pod(s)". Recreate stops the old pod first (brief downtime
+  # on every rollout). This app syncs with client-side apply; Deployment
+  # .spec.strategy uses the retainKeys patch strategy, so the defaulted
+  # rollingUpdate is dropped by the same patch.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app.kubernetes.io/name: pgadmin
