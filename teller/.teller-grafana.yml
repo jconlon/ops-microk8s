@@ -1,0 +1,62 @@
+# Teller config for Grafana — admin password (issue #160)
+# Prerequisites: add grafana-admin-password secret to Google Secret Manager
+# (never handled by agents). Generate the value as a single line with no
+# trailing newline, e.g.:
+#   openssl rand -base64 33 | tr -d '\n'
+# (44 characters, no CR/LF; base64 '+' and '/' are fine for Grafana).
+
+project: ops-microk8s
+
+providers:
+  google_secretmanager:
+    env:
+      GRAFANA_ADMIN_PASSWORD:
+        path: projects/1000827005146/secrets/grafana-admin-password/versions/latest
+
+# Create the K8s Secret that monitoring/helm/grafana-only-values.yaml references
+# via grafana.admin.existingSecret (monitoring/grafana-admin-credentials, keys
+# admin-user and admin-password). Run from the ops-microk8s/ directory.
+#
+# The Secret MUST exist before the values change is pushed: the grafana and
+# grafana-sc-dashboard containers read it via secretKeyRef, and the Deployment
+# uses the Recreate strategy, so if it is missing the old pod is stopped first
+# and the new one hangs in CreateContainerConfigError — Grafana is down.
+#
+# The password goes to kubectl on stdin (printf is a bash builtin, so it is never
+# in any argv); never use --from-literal for it. --server-side avoids a
+# last-applied-configuration copy. Every line of the command ends in `\` or `|`
+# (or is inside the bash -c quotes), so a paste that wraps or loses a line cannot
+# run the variable on its own:
+#
+# teller run --config teller/.teller-grafana.yml -- bash -c '
+#   printf %s "$GRAFANA_ADMIN_PASSWORD" | kubectl create secret generic grafana-admin-credentials \
+#     --namespace monitoring --from-literal=admin-user=admin \
+#     --from-file=admin-password=/dev/stdin \
+#     --dry-run=client -o yaml | kubectl apply --server-side -f -
+# '
+#
+# Verify (prints only byte counts; expect admin-user 5, admin-password 44 for the
+# generator above):
+#   kubectl get secret grafana-admin-credentials -n monitoring -o json | jq '.data|map_values(@base64d|length)'
+#
+# Rotation (also the first switch away from the old, public password): the env
+# var only seeds the admin password when Grafana's DB is first created; the
+# password stored in the DB (on the PVC) must be changed in the running pod.
+#   1. Add a new version of grafana-admin-password in GSM.
+#   2. Re-run the teller command above and verify the byte counts.
+#   3. Reset the password in Grafana's DB from the Secret (stdin only; expect
+#      "Admin password changed successfully" in the output):
+#        kubectl get secret grafana-admin-credentials -n monitoring \
+#          -o jsonpath='{.data.admin-password}' | base64 -d | \
+#        kubectl exec -i -n monitoring deploy/grafana -c grafana -- \
+#          grafana cli --homepath /usr/share/grafana --config /etc/grafana/grafana.ini \
+#          admin reset-admin-password --password-from-stdin
+#   4. Restart Grafana so the env vars (GF_SECURITY_ADMIN_PASSWORD) and the
+#      dashboard sidecar's REQ_PASSWORD pick up the new value (brief downtime,
+#      Recreate strategy):
+#        kubectl rollout restart deploy/grafana -n monitoring
+#      First switch (#160): skip step 4 — pushing the existingSecret values
+#      change rolls the pod onto the new Secret. Until then the dashboard
+#      sidecar still holds the old password and its reload calls get 401.
+# Old password: login fails after step 3. Anything else that logs in as admin
+# (tests/loki reads the Secret on each run) needs no change.

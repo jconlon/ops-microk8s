@@ -4,8 +4,18 @@
 grafana:
   enabled: true
   
-  # Admin password (CHANGE THIS!)
-  adminPassword: "openebs-admin-secure-password"
+  # Admin credentials come from Secret monitoring/grafana-admin-credentials
+  # (keys admin-user / admin-password), created from Google Secret Manager by
+  # teller/.teller-grafana.yml (#160) -- never a literal password here (public
+  # repo). The Secret MUST exist before this is synced: Grafana and its
+  # dashboard sidecar read it via secretKeyRef, and with the Recreate strategy
+  # below a missing Secret means Grafana is down. Changing the Secret does not
+  # change the password stored in Grafana's DB; see the rotation procedure in
+  # the teller file.
+  admin:
+    existingSecret: grafana-admin-credentials
+    userKey: admin-user
+    passwordKey: admin-password
 
   # Recreate, not the chart default RollingUpdate: the PVC below is
   # ReadWriteOnce (one replica), so a rolling update starts the new pod while

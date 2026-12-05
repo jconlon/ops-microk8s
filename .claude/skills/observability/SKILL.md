@@ -35,26 +35,36 @@ curl -s https://prometheus.verticon.com/api/v1/label/<label>/values | jq     # d
 
 ## Grafana (direct API)
 
-Grafana admin password:
-```bash
-kubectl --namespace monitoring get secret grafana -o jsonpath="{.data.admin-password}" | base64 -d
-```
+Grafana admin credentials live in Secret `monitoring/grafana-admin-credentials`
+(keys `admin-user`, `admin-password`; from Google Secret Manager via
+`teller/.teller-grafana.yml`, #160). Grafana is reached over https via
+kgateway at https://grafana.verticon.com.
+
+Pass the credentials to curl as a config on stdin (`curl -K -`), so the
+password is never in argv, a shell variable or the output (same pattern as
+`tests/loki/chainsaw-test.yaml`):
 
 ```bash
+grafana_api() {
+  kubectl get secret grafana-admin-credentials -n monitoring -o json \
+    | jq -r '"\(.data["admin-user"] | @base64d):\(.data["admin-password"] | @base64d)"' \
+    | tr -d '\r\n' | sed 's/[\\"]/\\&/g' \
+    | { printf 'user = "'; cat; printf '"\n'; } \
+    | curl -sS -K - "https://grafana.verticon.com$1"
+}
+
 # List datasources (resolve a UID before querying a specific one)
-curl -s -u "admin:$GRAFANA_ADMIN_PW" http://192.168.0.201/api/datasources | jq
+grafana_api /api/datasources | jq
 
 # Search dashboards
-curl -s -u "admin:$GRAFANA_ADMIN_PW" "http://192.168.0.201/api/search?query=<term>" | jq
+grafana_api "/api/search?query=<term>" | jq
 
 # Get a dashboard by UID (includes panel definitions/queries)
-curl -s -u "admin:$GRAFANA_ADMIN_PW" http://192.168.0.201/api/dashboards/uid/<uid> | jq
+grafana_api /api/dashboards/uid/<uid> | jq
 ```
 
-Never echo the password itself into a response — fetch it into a shell
-variable and use it in the same command, per this session's no-secrets rule.
-External access is https://grafana.verticon.com if working from outside a
-shell with cluster network access.
+Never echo the password itself into a response or put it on a command line,
+per this session's no-secrets rule.
 
 ## What this skill deliberately does not cover
 

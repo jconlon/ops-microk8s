@@ -220,30 +220,47 @@ spec:
         - script:
             timeout: 30s
             content: |
-              GRAFANA_IP=$(kubectl get svc -n monitoring -l app.kubernetes.io/name=grafana \
-                -o jsonpath='{.items[0].status.loadBalancer.ingress[0].ip}' 2>/dev/null)
-              [ -n "$GRAFANA_IP" ] || { echo "Could not find Grafana LoadBalancer IP"; exit 1; }
-              # Try authenticated API access first (admin credentials)
-              # Secret name varies by deployment (prometheus-stack-grafana or grafana)
-              GRAFANA_SECRET=$(kubectl get secret -n monitoring -o name 2>/dev/null | grep grafana | head -1)
-              GRAFANA_PASSWORD=""
-              if [ -n "$GRAFANA_SECRET" ]; then
-                GRAFANA_PASSWORD=$(kubectl get "$GRAFANA_SECRET" -n monitoring \
-                  -o jsonpath='{.data.admin-password}' 2>/dev/null | base64 -d 2>/dev/null || echo "")
+              # Admin credentials (#160): read from Secret
+              # monitoring/grafana-admin-credentials (created by
+              # teller/.teller-grafana.yml) and piped into curl's config on
+              # stdin (-K -). The password is never in argv, never in a shell
+              # variable, never printed. Do NOT add set -x or echo the config.
+              # Grafana is reached via kgateway (https), pinned to
+              # 192.168.0.224 with --resolve.
+              GRAFANA_URL=https://grafana.verticon.com
+              PIN="grafana.verticon.com:443:192.168.0.224"
+              # Secret must exist with non-empty admin-user and admin-password.
+              # jq -e only sets the exit status; no value is printed.
+              kubectl get secret grafana-admin-credentials -n monitoring -o json 2>/dev/null \
+                | jq -e '.data | has("admin-user") and has("admin-password")
+                    and (.["admin-user"] | @base64d | length > 0)
+                    and (.["admin-password"] | @base64d | length > 0)' >/dev/null 2>&1 || {
+                echo "FAIL: Secret monitoring/grafana-admin-credentials missing, or key admin-user/admin-password absent or empty -- (re)create it with teller/.teller-grafana.yml (#160)"
+                exit 1
+              }
+              grafana_api() {
+                kubectl get secret grafana-admin-credentials -n monitoring -o json 2>/dev/null \
+                  | jq -r '"\(.data["admin-user"] | @base64d):\(.data["admin-password"] | @base64d)"' 2>/dev/null \
+                  | tr -d '\r\n' | sed 's/[\\"]/\\&/g' \
+                  | { printf 'user = "'; cat; printf '"\n'; } \
+                  | curl -sS -K - --resolve "$PIN" -w '\n%{http_code}' "$GRAFANA_URL$1" 2>/dev/null
+              }
+              RESPONSE=$(grafana_api /api/datasources)
+              CODE=$(printf '%s\n' "$RESPONSE" | tail -n1)
+              if [ "$CODE" = "401" ]; then
+                echo "FAIL: Grafana rejected the admin credentials from Secret grafana-admin-credentials (401) -- the password in Grafana's DB differs; see the rotation procedure in teller/.teller-grafana.yml"
+                exit 1
               fi
-              if [ -n "$GRAFANA_PASSWORD" ]; then
-                DATASOURCES=$(curl -sf "http://$GRAFANA_IP/api/datasources" \
-                  -u "admin:$GRAFANA_PASSWORD" 2>/dev/null || echo "")
-                if echo "$DATASOURCES" | grep -q '"type":"loki"'; then
-                  echo "Loki datasource confirmed in Grafana (authenticated API)"
-                  exit 0
-                fi
+              if [ "$CODE" = "200" ] && printf '%s\n' "$RESPONSE" | grep -q '"type":"loki"'; then
+                echo "Loki datasource confirmed in Grafana (authenticated API)"
+                exit 0
               fi
+              echo "Authenticated datasource check inconclusive (HTTP $CODE); falling back"
               # Fall back: verify Grafana is healthy + monitoring-apps ArgoCD is Healthy
               # The grafana-only-values.yaml change is applied via ArgoCD selfHeal
               MONITORING_STATUS=$(kubectl get application monitoring-apps -n argocd \
                 -o jsonpath='{.status.health.status}' 2>/dev/null)
-              GRAFANA_HEALTH=$(curl -sf "http://$GRAFANA_IP/api/health" 2>/dev/null || echo "")
+              GRAFANA_HEALTH=$(curl -sf --resolve "$PIN" "$GRAFANA_URL/api/health" 2>/dev/null || echo "")
               echo "Grafana health: $GRAFANA_HEALTH"
               echo "monitoring-apps ArgoCD status: $MONITORING_STATUS"
               echo "$MONITORING_STATUS" | grep -q "Healthy" || { echo "monitoring-apps not Healthy; Grafana datasource sync uncertain"; exit 1; }

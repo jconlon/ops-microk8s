@@ -180,9 +180,11 @@ kubectl get pods -n apicurio-registry
 > **Note**: Monitoring stack is deployed via ArgoCD. See `argoCD-apps/monitoring-apps.yaml`.
 
 ```bash
-# Get Grafana admin password
-kubectl --namespace monitoring get secret grafana -o jsonpath="{.data.admin-password}" | base64 -d
+# Get Grafana admin password (Secret from GSM grafana-admin-password via teller/.teller-grafana.yml, #160) -- copy to the clipboard, never print
+kubectl --namespace monitoring get secret grafana-admin-credentials -o jsonpath="{.data.admin-password}" | base64 -d | tr -d '\n' | xclip -selection clipboard
 ```
+
+> **Humans only.** Agents must never run this, or any variant that prints the password (dropping the `xclip` stage prints it to the terminal) — no secrets in transcripts. The test suite reads the Secret without printing it.
 
 ### Development Environment
 
@@ -282,6 +284,7 @@ ops-microk8s/
 │   ├── .teller-freshrss.yml      # FreshRSS DB, role, admin and API secrets
 │   ├── .teller-freshrss-producer.yml # freshrss-producer DB secret (reuses freshrss role)
 │   ├── .teller-github.yml        # GitHub PAT
+│   ├── .teller-grafana.yml       # Grafana admin password (issue #160)
 │   ├── .teller-harbor.yml        # Harbor DB role, admin password, secret key
 │   ├── .teller-hasura.yml        # Hasura DB role + admin secret
 │   ├── .teller-kafka-connect.yml # Kafka Connect: freshrss DB role + Ceph RGW S3 creds

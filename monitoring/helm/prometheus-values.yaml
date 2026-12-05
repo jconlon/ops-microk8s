@@ -58,9 +58,6 @@ grafana:
   # Enable Grafana
   enabled: true
 
-  # Admin password (CHANGE THIS!)
-  adminPassword: "openebs-admin-secure-password"
-
   # Persistence using Rook/Ceph for dashboard data
   persistence:
     enabled: true

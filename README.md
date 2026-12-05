@@ -187,17 +187,16 @@ kubectl exec -n rook-ceph deploy/rook-ceph-tools -- ceph status
 
 ### Prometheus and Grafana Installation
 
-```bash
-# Install Prometheus stack
-helm upgrade --install prometheus-stack prometheus-community/kube-prometheus-stack \
-  --namespace monitoring \
-  --values monitoring/helm/prometheus-values.yaml \
-  --create-namespace \
-  --timeout 15m
+The monitoring stack is deployed by ArgoCD (`argoCD-apps/monitoring-apps.yaml`) — never run `helm` directly.
 
-# Get Grafana admin password
-kubectl --namespace monitoring get secret grafana -o jsonpath="{.data.admin-password}" | base64 -d
+The Grafana admin password comes from Google Secret Manager (`grafana-admin-password`) via `teller/.teller-grafana.yml` into Secret `monitoring/grafana-admin-credentials`, which `monitoring/helm/grafana-only-values.yaml` references through `grafana.admin.existingSecret` (#160). Grafana keeps the password in its own DB, so changing the Secret alone does not rotate it — follow the rotation steps in the comments of `teller/.teller-grafana.yml`.
+
+```bash
+# Get Grafana admin password -- copy to the clipboard, never print
+kubectl --namespace monitoring get secret grafana-admin-credentials -o jsonpath="{.data.admin-password}" | base64 -d | tr -d '\n' | xclip -selection clipboard
 ```
+
+> **Humans only.** Agents must never run this, or any variant that prints the password (dropping the `xclip` stage prints it to the terminal) — no secrets in transcripts. The test suite reads the Secret without printing it.
 
 ## Kafka
 
@@ -648,6 +647,7 @@ ops-microk8s/
 │
 ├── teller/                          # Teller configs — pull secrets from GSM → K8s
 │   ├── .teller-freshrss.yml
+│   ├── .teller-grafana.yml
 │   ├── .teller-harbor.yml
 │   ├── .teller-hasura.yml
 │   ├── .teller-pgadmin.yml
