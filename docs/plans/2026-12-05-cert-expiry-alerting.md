@@ -23,7 +23,7 @@ Every kgateway host sends HSTS max-age=31536000. A failed Let's Encrypt renewal 
 - [x] coder round 2 — N1-N5: comment covers all three Deployments; CertificateRenewalOverdue (renewal >2d late) and CertificateExpired (< 0) added, ExpiryCritical now >= 0 and < 3d, NotReady uses condition!="True" (Unknown alerts too); tests retry 6x20s and compare per-name sets
 - [x] documenter
 - [x] coder round 3 — N1: lifetime comments no longer hard-code 90 days (renewal at 2/3 of lifetime), revisit note added; N2: ExpiringSoon now [3d, 14d) so it never stacks with ExpiryCritical; N3: test comment says the expression queries copy the rule by hand; N4: no change (see below)
-- [x] release Phase 1 (commit) — SHA recorded in the follow-up docs commit
+- [x] release Phase 1 (commit) — `68a88d4` (local, not pushed)
 - [ ] user gate → release Phase 2 (push + verify)
 
 ## Follow-ups
