@@ -24,7 +24,21 @@ Every kgateway host sends HSTS max-age=31536000. A failed Let's Encrypt renewal 
 - [x] documenter
 - [x] coder round 3 — N1: lifetime comments no longer hard-code 90 days (renewal at 2/3 of lifetime), revisit note added; N2: ExpiringSoon now [3d, 14d) so it never stacks with ExpiryCritical; N3: test comment says the expression queries copy the rule by hand; N4: no change (see below)
 - [x] release Phase 1 (commit) — `68a88d4` (local, not pushed)
-- [ ] user gate → release Phase 2 (push + verify)
+- [x] user gate → release Phase 2 (push + verify), 2026-12-05. Results:
+  - Push: `670a5c1..0cdb6c2` (`a7b1e96` #164 plan, `68a88d4` feat, `0cdb6c2` SHA record). Pushed manually by the user.
+    Hard refresh of `cert-manager` and `cluster-rules` used. Both Synced/Healthy, no conditions. `cert-manager`
+    shows revisions `v1.20.3` (chart) and `0cdb6c2` (values). No phantom OutOfSync.
+  - cert-manager pods rolled once: `cert-manager-547dbb4589-kfrnn`, `cert-manager-cainjector-674887cfd8-nfkfg`,
+    `cert-manager-webhook-6c7d9cdc9-zmtqq`. All Running and Ready, 0 restarts.
+  - Certificates: 17/17 Ready. Every `notAfter` is identical to the pre-push baseline (none reissued).
+  - ServiceMonitor `cert-manager/cert-manager` exists.
+  - Prometheus: `up{namespace="cert-manager"}` = 1 for all 3 targets. `count(certmanager_certificate_expiration_timestamp_seconds{namespace="kgateway-system"})` = 17.
+    `/api/v1/rules` group `cert-manager`: 6 rules, all health=ok (CertificateRenewalOverdue, CertificateExpiringSoon,
+    CertificateExpiryCritical, CertificateExpired, CertificateNotReady, CertManagerCertificateMetricsAbsent).
+    `/api/v1/alerts`: no cert alert firing or pending.
+  - Tests: `just test-suite cert-manager` PASS 1/1. `kgateway` PASS 1/1. `just test` PASS 18/18.
+    `just pods-unhealthy`: no unhealthy pods.
+  - Pending user check: none beyond the delivery work tracked in #165 (desktop-only).
 
 ## Follow-ups
 
