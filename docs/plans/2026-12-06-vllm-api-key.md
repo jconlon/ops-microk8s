@@ -26,7 +26,8 @@ Require an API key. The key comes from GSM, through teller, into a K8s Secret; i
 - [x] reviewer + auditor (no blocking defects; fixes applied in coder round 2)
 - [x] coder round 2 (2026-12-06): dev-mode warning in values; workstation-file `chmod 600` in the teller runbook (`project: dot` kept: every other teller file uses `dot`, and teller only uses it as a label); tests: wait for router model discovery before the 401 checks, empty/missing Secret fails the step, `vllm-models-endpoint` reworded, new valid-key-through-gateway step; release runbook + rollback below; D1 tracked in #169.
 - [x] documenter (2026-12-06): CLAUDE.md (route-timeout bullet, new vLLM Key Components entry, service-access key note, `.teller-vllm.yml` file-structure line), README.md (component line, addresses, API key + examples over https with the key from the workstation file, rotation, NetworkPolicy, test description, chart pin + unmanaged-Application apply, tree, service table), docs/vllm.html (stat card, access table, API key + NetworkPolicy sections, examples, consumer note, ops commands), docs/networking.html (route timeout, hostname table), docs/index.html (endpoint rows, doc card). scripts/README.md's teller table does not list `.teller-vllm.yml`, so it was left as is.
-- [ ] release Phase 1 / user gate / Phase 2
+- [x] release Phase 1 (commit) — `827b993` (local, not pushed; push held until #168 ships and the Secret exists)
+- [ ] user gate → release Phase 2 (push + verify)
 
 ## Researcher (2026-12-06, read-only)
 
