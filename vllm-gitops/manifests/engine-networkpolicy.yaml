@@ -1,0 +1,46 @@
+# Issue #167 (decision D2): only the router may reach the vLLM engine.
+#
+# The engine's API-key check covers /v1/* only. /invocations and
+# /inference/v1/generate also run completions on the GPU and need no key, so
+# without this policy any pod, or any node through the engine ClusterIP, could
+# use the GPU with no key. The router only forwards its own /v1/* routes, so
+# with this policy every GPU path is behind the key.
+#
+# Allowed: TCP 8000 from router pods (proxied /v1/* requests, plus /v1/models
+# discovery and /metrics scraping every 15 s). Everything else into the engine
+# pod is denied, including the unused zmq 55555 / ucx 9999 container ports
+# (nothing listens on them; no LMCache or disaggregated prefill here).
+#
+# Kubelet probes (/health on 8000) are NOT affected: Calico always allows
+# traffic from a host to its own local pods, whatever the policy says, so
+# kubelet probes keep working with no ipBlock. The same rule means a process
+# on whale's host network can still reach the engine directly; other nodes
+# (traffic arrives over VXLAN from their tunnel IPs) and all pods are blocked.
+#
+# Prometheus does not scrape vLLM (no ServiceMonitor), so there is nothing to
+# allow for it. If a ServiceMonitor is ever added for the engine, add a rule
+# for the monitoring namespace here.
+#
+# Egress is not restricted (policyTypes: Ingress only): the engine still pulls
+# from Hugging Face, and the router still reaches the engine.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: vllm-engine-allow-router-only
+  namespace: vllm
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: vllm
+      app.kubernetes.io/component: serving-engine
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: vllm
+              app.kubernetes.io/component: router
+      ports:
+        - protocol: TCP
+          port: 8000

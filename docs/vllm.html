@@ -160,7 +160,7 @@
 
 <p class="breadcrumb"><a href="index.html">ops-microk8s</a> › vLLM</p>
 <h1>vLLM — Self-Hosted LLM Inference</h1>
-<p class="subtitle">OpenAI-compatible chat API running on whale's GPU · What it is, how to use it, and what consumes it · Updated 2026-08-29</p>
+<p class="subtitle">OpenAI-compatible chat API running on whale's GPU · What it is, how to use it, and what consumes it · Updated 2026-12-06</p>
 
 <div class="grid-3">
   <div class="stat-card">
@@ -176,7 +176,7 @@
   <div class="stat-card">
     <div class="stat-label">API</div>
     <div class="stat-value">OpenAI-compatible</div>
-    <div class="stat-sub"><code>192.168.0.218</code> / <code>vllm.verticon.com</code></div>
+    <div class="stat-sub"><code>vllm.verticon.com</code> · API key required (<a href="https://github.com/jconlon/ops-microk8s/issues/167">#167</a>)</div>
   </div>
 </div>
 
@@ -271,21 +271,47 @@ the problem itself is still being figured out. That maps directly onto this depl
 <table>
   <thead><tr><th>Access</th><th>Address</th><th>Use</th></tr></thead>
   <tbody>
-    <tr><td>External (MetalLB)</td><td><code>http://192.168.0.218/v1</code></td><td>API calls from the LAN</td></tr>
-    <tr><td>External (kgateway, HTTPS)</td><td><a href="https://vllm.verticon.com">vllm.verticon.com</a></td><td>Same API, TLS-fronted</td></tr>
-    <tr><td>Internal (cluster)</td><td><code>http://vllm-router-service.vllm.svc.cluster.local/v1</code></td><td>In-cluster clients (e.g. freshrss-streams, see <a href="#consumers">Consumers</a>)</td></tr>
+    <tr><td>External (kgateway, HTTPS)</td><td><a href="https://vllm.verticon.com">vllm.verticon.com</a></td><td>API calls from the LAN — the only address to send the key to</td></tr>
+    <tr><td>Internal (cluster)</td><td><code>http://vllm-router-service.vllm.svc.cluster.local/v1</code></td><td>In-cluster clients</td></tr>
+    <tr><td>External (MetalLB, plain HTTP)</td><td><code>http://192.168.0.218/v1</code></td><td>Legacy: used only by freshrss-streams until it moves to the in-cluster address (<a href="https://github.com/jconlon/ops-microk8s/issues/169">#169</a>, after <a href="https://github.com/jconlon/ops-microk8s/issues/168">#168</a>). Never send the key here — it would cross the LAN in cleartext.</td></tr>
   </tbody>
 </table>
-<p>No API key required on the local network.</p>
+
+<h3 id="api-key">API key</h3>
+<p>Since <a href="https://github.com/jconlon/ops-microk8s/issues/167">#167</a> every <code>/v1/*</code> request
+needs <code>Authorization: Bearer &lt;key&gt;</code>. A request with no key or a wrong key gets <code>401</code>.
+<code>/health</code> stays open. The engine checks the key; the router passes the client's header through and uses
+the same key for its own <code>/v1/models</code> discovery calls to the engine.</p>
+<table>
+  <thead><tr><th>Where</th><th>What</th></tr></thead>
+  <tbody>
+    <tr><td>Google Secret Manager</td><td><code>vllm-api-key</code> (made in the user's vault; length varies, so check only non-empty and no CR/LF)</td></tr>
+    <tr><td>K8s Secret</td><td><code>vllm-api-key</code> (key <code>token</code>) in <code>vllm</code> (engine and router, env <code>VLLM_API_KEY</code>) and <code>freshrss</code> (<code>freshrss/streams</code>), created by <code>teller/.teller-vllm.yml</code> — runbook in its comment</td></tr>
+    <tr><td>Workstation</td><td><code>~/.config/verticon/vllm-api-key</code> (mode 600)</td></tr>
+  </tbody>
+</table>
+<div class="callout callout-warn">
+  <strong>Order and rotation.</strong> The <code>vllm</code> Secret must exist before a values change that wires it
+  in is pushed: otherwise the new engine and router pods sit in <code>CreateContainerConfigError</code> and the API is
+  down for every caller until the Secret exists. The key is an env var, read only when a container starts. To
+  rotate: add a new GSM version, re-run teller (both Secrets and the workstation file), then
+  <code>kubectl rollout restart deploy -n vllm</code> (router and engine — the engine uses the Recreate strategy on
+  one GPU, so expect ~8–10 min of API downtime) and <code>kubectl rollout restart deploy/streams -n freshrss</code>.
+  There is a single key and no overlap window: callers get <code>401</code> until they have the new key.
+</div>
+<p>Read the key from the workstation file and pass the header to curl on stdin (<code>-H @-</code>), so it never
+appears in argv or on screen:</p>
 
 <pre># List available models
-curl http://192.168.0.218/v1/models | jq .
+printf 'Authorization: Bearer %s\n' "$(cat ~/.config/verticon/vllm-api-key)" \
+  | curl -s -H @- https://vllm.verticon.com/v1/models | jq .
 
-# Health check
-curl http://192.168.0.218/health
+# Health check (no key needed)
+curl https://vllm.verticon.com/health
 
 # Chat completion
-curl http://192.168.0.218/v1/chat/completions \
+printf 'Authorization: Bearer %s\n' "$(cat ~/.config/verticon/vllm-api-key)" \
+  | curl -s -H @- https://vllm.verticon.com/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d '{
     "model": "Qwen/Qwen2.5-7B-Instruct-AWQ",
@@ -294,14 +320,30 @@ curl http://192.168.0.218/v1/chat/completions \
     "temperature": 0.7
   }' | jq .choices[0].message.content</pre>
 
-<pre># Python (OpenAI SDK) — base_url is the only thing that changes
+<pre># Python (OpenAI SDK) — read the key from the workstation file
+from pathlib import Path
 from openai import OpenAI
-client = OpenAI(base_url="http://192.168.0.218/v1", api_key="none")
+client = OpenAI(
+    base_url="https://vllm.verticon.com/v1",
+    api_key=Path("~/.config/verticon/vllm-api-key").expanduser().read_text().strip(),
+)
 response = client.chat.completions.create(
     model="Qwen/Qwen2.5-7B-Instruct-AWQ",
     messages=[{"role": "user", "content": "What is the capital of France?"}],
 )
 print(response.choices[0].message.content)</pre>
+
+<h3 id="netpol">Engine NetworkPolicy</h3>
+<p>The engine's key check covers <code>/v1/*</code> only; <code>/invocations</code> and
+<code>/inference/v1/generate</code> also run completions on the GPU with no key. NetworkPolicy
+<code>vllm-engine-allow-router-only</code> (<code>vllm-gitops/manifests/</code>) therefore lets only router pods
+reach the engine on TCP 8000, and the router forwards only its own <code>/v1/*</code> routes. Kubelet
+<code>/health</code> probes are unaffected.</p>
+<div class="callout callout-warn">
+  <strong>Accepted exception:</strong> Calico always allows a host to reach its own local pods, so whale's host
+  network (and anything running with <code>hostNetwork</code> on whale) can still reach the engine directly,
+  including the keyless paths. Other nodes and all other pods are blocked.
+</div>
 
 <h2 id="consumers">Consumers</h2>
 <div class="grid-2">
@@ -319,7 +361,10 @@ print(response.choices[0].message.content)</pre>
 <p><a href="https://github.com/jconlon/freshrss-streams">freshrss-streams</a> (part of the
 <a href="https://github.com/jconlon/freshrss">freshrss</a> enrichment pipeline) is an active production
 consumer — not manual/ad hoc. It calls this vLLM instance's OpenAI-compatible chat-completions API at
-<code>http://192.168.0.218</code> with model <code>Qwen/Qwen2.5-7B-Instruct-AWQ</code> to summarise
+<code>http://192.168.0.218</code> (the legacy plain-HTTP LB; it moves to the in-cluster router address in
+<a href="https://github.com/jconlon/ops-microk8s/issues/169">#169</a>, and sends the key from Secret
+<code>freshrss/vllm-api-key</code> once <a href="https://github.com/jconlon/ops-microk8s/issues/168">#168</a> ships)
+with model <code>Qwen/Qwen2.5-7B-Instruct-AWQ</code> to summarise
 extracted article text (Boilerpipe-extracted, per-entry) into the pipeline's <code>summary</code> /
 <code>vi_summary_bullets</code> output fields. Bounded to <code>THREAD_POOL_SIZE=2</code> concurrent
 in-flight requests via a bounded <code>ExecutorService</code>, with a 120s per-call timeout (failures
@@ -363,8 +408,14 @@ Code skills remain, with no dependency on any of this.</p>
 just vllm-status
 kubectl get pods -n vllm -o wide
 
-# Run vLLM chainsaw tests (ArgoCD health, pod, /health, /v1/models, chat completion)
+# Run vLLM chainsaw tests (ArgoCD health, pod Ready, NetworkPolicy, key Secret, /health,
+# 401 without/with a wrong key, /v1/models + chat with the key, gateway 401/200,
+# engine not directly reachable). Reads the key from the Secret without printing it.
 just test-suite vllm
+
+# After a push that changes argoCD-apps/vllm-app.yaml (chart pin 0.1.14, manifests source):
+# the vllm Application is in no app-of-apps, so a human applies it by hand
+kubectl apply -f argoCD-apps/vllm-app.yaml
 
 # GPU allocation on whale
 just gpu-status</pre>

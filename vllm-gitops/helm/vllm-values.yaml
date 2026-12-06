@@ -16,6 +16,20 @@ routerSpec:
       memory: "1536Mi"
 
 servingEngineSpec:
+  # API key (issue #167): the chart sets VLLM_API_KEY from this Secret via
+  # secretKeyRef on BOTH the engine (enforces it on /v1/*) and the router
+  # (needs it for its own /v1/models discovery calls to the engine; it falls
+  # back to this block because routerSpec.vllmApiKey is unset). The chart does
+  # not render the Secret: vllm/vllm-api-key (key token) is created out of band
+  # from GSM by teller/.teller-vllm.yml and MUST exist before this is pushed,
+  # or both new pods sit in CreateContainerConfigError and the API is down.
+  # Never use the string form (vllmApiKey: "<key>"): it puts the key in git.
+  # Never enable VLLM_SERVER_DEV_MODE on the engine: the router injects its own
+  # key on /sleep, /wake_up and /is_sleeping (router request.py, ~line 1069),
+  # so with dev mode on an anonymous caller could put the engine to sleep.
+  vllmApiKey:
+    secretName: "vllm-api-key"
+    secretKey: "token"
   runtimeClassName: "nvidia"
   strategy:
     type: Recreate

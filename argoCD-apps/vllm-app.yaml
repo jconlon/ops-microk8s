@@ -9,7 +9,9 @@ spec:
   sources:
     - chart: vllm-stack
       repoURL: https://vllm-project.github.io/production-stack
-      targetRevision: "*"
+      # Pinned (issue #167, D4): a chart bump must not silently change how
+      # servingEngineSpec.vllmApiKey is wired into the engine and router.
+      targetRevision: "0.1.14"
       helm:
         valueFiles:
           - $values/vllm-gitops/helm/vllm-values.yaml
@@ -17,6 +19,12 @@ spec:
     - repoURL: https://github.com/jconlon/ops-microk8s
       targetRevision: HEAD
       ref: values
+
+    # Raw manifests (issue #167, D2): NetworkPolicy so only router pods can
+    # reach the engine on port 8000.
+    - repoURL: https://github.com/jconlon/ops-microk8s
+      targetRevision: HEAD
+      path: vllm-gitops/manifests
 
   destination:
     server: https://kubernetes.default.svc

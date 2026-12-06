@@ -77,7 +77,7 @@ whale    Ready    <none>   501d   v1.32.13
 - **Rook/Ceph**: Distributed storage system with 3-way replication
 - **Monitoring**: Prometheus stack with Grafana dashboards
 - **PostgreSQL**: CloudNativePG operator managing PostgreSQL clusters
-- **vLLM**: Self-hosted LLM inference on whale's RTX 2000 Ada GPU — OpenAI-compatible API at `192.168.0.218`
+- **vLLM**: Self-hosted LLM inference on whale's RTX 2000 Ada GPU — OpenAI-compatible API at `https://vllm.verticon.com` (API key required, #167)
 - **Harbor**: CNCF graduated container registry at `https://registry.verticon.com` (192.168.0.219) — Ceph S3-backed image storage, Trivy vulnerability scanning, RBAC
 - **Storage Classes**:
   - `rook-ceph-block` (3-way replication, default for all workloads)
@@ -501,22 +501,27 @@ vLLM deployed via the [production-stack](https://github.com/vllm-project/product
 
 | Access          | Address                                                  | Use                              |
 | --------------- | -------------------------------------------------------- | -------------------------------- |
-| External (MetalLB) | `http://192.168.0.218/v1`                             | API calls from workstation       |
+| External (kgateway, HTTPS) | `https://vllm.verticon.com/v1`                 | API calls from workstation       |
 | Internal (cluster) | `http://vllm-router-service.vllm.svc.cluster.local/v1` | in-cluster clients             |
+| External (MetalLB, plain HTTP) | `http://192.168.0.218/v1`                  | legacy, only for freshrss-streams until #169; never send the key here |
 
 ### API Access
 
-The API is OpenAI-compatible. Use `192.168.0.218` as the base URL — no API key required on the local network.
+The API is OpenAI-compatible. Use `https://vllm.verticon.com/v1` as the base URL.
+
+**API key (#167):** every `/v1/*` request needs `Authorization: Bearer <key>`; without it (or with a wrong key) the API answers `401`. `/health` stays open. The key lives in GSM `vllm-api-key`; teller (`teller/.teller-vllm.yml`, see its runbook comment) writes it to the K8s Secret `vllm-api-key` (key `token`) in the `vllm` and `freshrss` namespaces and to the workstation file `~/.config/verticon/vllm-api-key` (mode 600). Read the key from that file and pass the header to curl on stdin, so it never appears in argv or on screen. Send the key only over HTTPS (`https://vllm.verticon.com`), never to the plain-HTTP LB `192.168.0.218`.
 
 ```bash
 # List available models
-curl http://192.168.0.218/v1/models | jq .
+printf 'Authorization: Bearer %s\n' "$(cat ~/.config/verticon/vllm-api-key)" \
+  | curl -s -H @- https://vllm.verticon.com/v1/models | jq .
 
-# Health check
-curl http://192.168.0.218/health
+# Health check (no key needed)
+curl https://vllm.verticon.com/health
 
 # Chat completion
-curl http://192.168.0.218/v1/chat/completions \
+printf 'Authorization: Bearer %s\n' "$(cat ~/.config/verticon/vllm-api-key)" \
+  | curl -s -H @- https://vllm.verticon.com/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d '{
     "model": "Qwen/Qwen2.5-7B-Instruct-AWQ",
@@ -529,11 +534,12 @@ curl http://192.168.0.218/v1/chat/completions \
 **Python (OpenAI SDK):**
 
 ```python
+from pathlib import Path
 from openai import OpenAI
 
 client = OpenAI(
-    base_url="http://192.168.0.218/v1",
-    api_key="none",  # no auth required
+    base_url="https://vllm.verticon.com/v1",
+    api_key=Path("~/.config/verticon/vllm-api-key").expanduser().read_text().strip(),
 )
 
 response = client.chat.completions.create(
@@ -545,22 +551,29 @@ response = client.chat.completions.create(
 print(response.choices[0].message.content)
 ```
 
+**Rotation:** the key is an env var, read only when a container starts. Add a new GSM version, re-run the teller commands (both Secrets and the workstation file), then `kubectl rollout restart deploy -n vllm` (router and engine; the engine uses the Recreate strategy on one GPU, so expect ~8–10 min of API downtime) and `kubectl rollout restart deploy/streams -n freshrss`. There is a single key and no overlap: callers get `401` until they have the new key.
+
+**NetworkPolicy** `vllm-engine-allow-router-only` (`vllm-gitops/manifests/`): only router pods reach the engine on TCP 8000, so the engine's keyless GPU paths (`/invocations`, `/inference/v1/generate`) are closed to other pods and nodes. Accepted exception: whale's host network can still reach the engine (Calico always allows host-to-local-pod traffic).
+
 ### Status commands
 
 ```bash
 # Show vLLM pod placement and status
 just vllm-status
 
-# Run vLLM chainsaw tests (ArgoCD health, pod, /health, /v1/models, chat)
+# Run vLLM chainsaw tests (ArgoCD health, pod Ready, NetworkPolicy, key Secret, /health,
+# 401 without/with a wrong key, /v1/models + chat with the key, gateway 401/200, engine not directly reachable)
 just test-suite vllm
 ```
 
 ### ArgoCD app
 
 - **App**: `vllm` in ArgoCD
-- **Chart**: `vllm-stack` from `https://vllm-project.github.io/production-stack`
+- **Chart**: `vllm-stack` from `https://vllm-project.github.io/production-stack`, pinned to `0.1.14` (#167)
 - **Values**: `vllm-gitops/helm/vllm-values.yaml`
+- **Manifests**: `vllm-gitops/manifests/` (engine NetworkPolicy)
 - **Namespace**: `vllm`
+- **Unmanaged Application**: `vllm` is not in any app-of-apps. After a push that changes `argoCD-apps/vllm-app.yaml`, run `kubectl apply -f argoCD-apps/vllm-app.yaml` by hand; values changes go live on push alone.
 
 ---
 
@@ -718,7 +731,8 @@ ops-microk8s/
 │   └── database/
 │
 ├── vllm-gitops/                     # vLLM inference server
-│   └── helm/vllm-values.yaml
+│   ├── helm/vllm-values.yaml
+│   └── manifests/                   # engine NetworkPolicy (#167)
 │
 ├── gpu-operator-gitops/             # NVIDIA GPU operator
 │
@@ -847,7 +861,7 @@ Caddy no longer fronts any cluster service — it's kept running only for mullet
 | Kafka UI       | https://kafka.verticon.com         |
 | Ceph RGW (S3)  | https://s3.verticon.com            |
 | Apicurio (schema-registry) | https://schema-registry.verticon.com |
-| vLLM (OpenAI API) | https://vllm.verticon.com — net-new, never had a Caddy entry |
+| vLLM (OpenAI API) | https://vllm.verticon.com — net-new, never had a Caddy entry; API key required (#167) |
 | Jellyfin | https://jellyfin.verticon.com — media server, net-new (#116), never had a Caddy entry |
 
 **Via Caddy on mullet** (mullet's own static sites — intentionally out of scope, not a cluster service):

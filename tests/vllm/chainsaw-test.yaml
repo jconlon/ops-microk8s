@@ -3,7 +3,7 @@ kind: Test
 metadata:
   name: vllm-healthy
 spec:
-  description: vLLM ArgoCD app is Synced/Healthy, pod running on whale, OpenAI API responds
+  description: vLLM ArgoCD app is Synced/Healthy, pod running on whale, OpenAI API needs the API key (#167), engine reachable only from the router
   concurrent: false
   timeouts:
     assert: 15m
@@ -43,33 +43,148 @@ spec:
           status:
             phase: Running
 
-  - name: vllm-health-endpoint
-    description: vLLM /health endpoint returns 200 via engine service ClusterIP
+  - name: serving-pod-ready
+    description: Engine pod is Ready, so kubelet's /health probes still pass with the NetworkPolicy in place (Calico always allows host-to-local-pod traffic)
     try:
-    - script:
-        content: |
-          SVC=$(kubectl get svc vllm-qwen25-7b-engine-service -n vllm -o jsonpath='{.spec.clusterIP}')
-          curl -sf http://$SVC/health
-          echo "Health check passed"
+    - assert:
+        resource:
+          apiVersion: v1
+          kind: Pod
+          metadata:
+            namespace: vllm
+            labels:
+              app.kubernetes.io/component: serving-engine
+          status:
+            (conditions[?type == 'Ready']):
+            - status: 'True'
 
-  - name: vllm-models-endpoint
-    description: vLLM /v1/models lists the deployed model
+  - name: engine-networkpolicy-present
+    description: NetworkPolicy limits engine ingress to router pods on TCP 8000 (#167, D2)
+    try:
+    - assert:
+        resource:
+          apiVersion: networking.k8s.io/v1
+          kind: NetworkPolicy
+          metadata:
+            name: vllm-engine-allow-router-only
+            namespace: vllm
+          spec:
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/instance: vllm
+                app.kubernetes.io/component: serving-engine
+            policyTypes:
+            - Ingress
+
+  - name: api-key-secret-present
+    description: Secret vllm/vllm-api-key holds a non-empty key with no CR/LF (checks byte counts only, never prints the key)
     try:
     - script:
         content: |
-          SVC=$(kubectl get svc vllm-qwen25-7b-engine-service -n vllm -o jsonpath='{.spec.clusterIP}')
-          RESPONSE=$(curl -sf http://$SVC/v1/models)
+          N=$(kubectl get secret vllm-api-key -n vllm -o jsonpath='{.data.token}' | base64 -d | wc -c)
+          [ "$N" -gt 0 ] || { echo "vllm/vllm-api-key token is missing or empty"; exit 1; }
+          CRLF=$(kubectl get secret vllm-api-key -n vllm -o jsonpath='{.data.token}' | base64 -d | tr -cd '\r\n' | wc -c)
+          [ "$CRLF" -eq 0 ] || { echo "vllm/vllm-api-key token contains CR/LF"; exit 1; }
+          echo "API key Secret OK (non-empty, no CR/LF)"
+
+  - name: router-health-endpoint
+    description: Router /health returns 200 with no key
+    try:
+    - script:
+        content: |
+          SVC=$(kubectl get svc vllm-router-service -n vllm -o jsonpath='{.spec.clusterIP}')
+          CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 http://$SVC/health)
+          [ "$CODE" = "200" ] || { echo "router /health returned $CODE, expected 200"; exit 1; }
+          echo "Router health check passed"
+
+  # After an engine restart the router may not list the model yet, and then
+  # answers 400 ("model not found") instead of passing the request to the
+  # engine, which would make the 401 checks below flaky. Wait (up to 90 s)
+  # until the router's own /v1/models lists the model before asserting 401.
+  - name: router-lists-model
+    description: Router has discovered the engine and lists the model (polls up to 90 s; prerequisite for the 401 checks)
+    try:
+    - script:
+        content: |
+          SVC=$(kubectl get svc vllm-router-service -n vllm -o jsonpath='{.spec.clusterIP}')
+          for i in $(seq 1 18); do
+            if curl -s --max-time 5 http://$SVC/v1/models | grep -q 'Qwen/Qwen2.5-7B-Instruct-AWQ'; then
+              echo "Router lists the model (attempt $i)"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "Router did not list Qwen/Qwen2.5-7B-Instruct-AWQ within 90 s"
+          exit 1
+
+  - name: chat-completion-without-key-rejected
+    description: POST /v1/chat/completions with no key gets 401 (router forwards to the engine, which enforces the key)
+    try:
+    - script:
+        content: |
+          SVC=$(kubectl get svc vllm-router-service -n vllm -o jsonpath='{.spec.clusterIP}')
+          CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 http://$SVC/v1/chat/completions \
+            -H 'Content-Type: application/json' \
+            -d '{"model": "Qwen/Qwen2.5-7B-Instruct-AWQ", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 1}')
+          [ "$CODE" = "401" ] || { echo "no-key request returned $CODE, expected 401"; exit 1; }
+          echo "No-key request rejected with 401"
+
+  - name: chat-completion-wrong-key-rejected
+    description: POST /v1/chat/completions with a wrong key gets 401
+    try:
+    - script:
+        content: |
+          SVC=$(kubectl get svc vllm-router-service -n vllm -o jsonpath='{.spec.clusterIP}')
+          # Same stdin form as the real key (a literal header in argv trips gitleaks' curl-auth-header rule)
+          CODE=$(printf 'Authorization: Bearer %s\n' "chainsaw-wrong-key" \
+            | curl -s -o /dev/null -w '%{http_code}' --max-time 30 -H @- http://$SVC/v1/chat/completions \
+            -H 'Content-Type: application/json' \
+            -d '{"model": "Qwen/Qwen2.5-7B-Instruct-AWQ", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 1}')
+          [ "$CODE" = "401" ] || { echo "wrong-key request returned $CODE, expected 401"; exit 1; }
+          echo "Wrong-key request rejected with 401"
+
+  - name: gateway-without-key-rejected
+    description: https://vllm.verticon.com/v1/chat/completions with no key gets 401 through kgateway
+    try:
+    - script:
+        content: |
+          CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 \
+            --resolve vllm.verticon.com:443:192.168.0.224 \
+            https://vllm.verticon.com/v1/chat/completions \
+            -H 'Content-Type: application/json' \
+            -d '{"model": "Qwen/Qwen2.5-7B-Instruct-AWQ", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 1}')
+          [ "$CODE" = "401" ] || { echo "gateway no-key request returned $CODE, expected 401"; exit 1; }
+          echo "Gateway no-key request rejected with 401"
+
+  # The key is read from the Secret into a shell variable (checked non-empty so
+  # a missing/empty Secret fails the step) and handed to curl as a header on
+  # stdin (-H @-): printf is a shell builtin, so the key is never in any argv,
+  # and it is never echoed. Do not add set -x to these scripts.
+  - name: vllm-models-endpoint
+    description: Router /v1/models lists the deployed model (the router answers this itself, so it does not prove the key works; the chat-completion steps do)
+    try:
+    - script:
+        content: |
+          SVC=$(kubectl get svc vllm-router-service -n vllm -o jsonpath='{.spec.clusterIP}')
+          K=$(kubectl get secret vllm-api-key -n vllm -o jsonpath='{.data.token}' | base64 -d | tr -d '\r\n')
+          [ -n "$K" ] || { echo "vllm/vllm-api-key token is missing or empty"; exit 1; }
+          RESPONSE=$(printf 'Authorization: Bearer %s\n' "$K" \
+            | curl -sf --max-time 30 -H @- http://$SVC/v1/models)
           echo "$RESPONSE"
           echo "$RESPONSE" | grep -q '"object":"list"' || { echo "Unexpected /v1/models response"; exit 1; }
+          echo "$RESPONSE" | grep -q 'Qwen/Qwen2.5-7B-Instruct-AWQ' || { echo "Model missing from /v1/models"; exit 1; }
           echo "Models endpoint OK"
 
   - name: vllm-openai-chat-completion
-    description: OpenAI-compatible chat completion returns correct, complete, non-degenerate output
+    description: OpenAI-compatible chat completion with the key returns correct, complete, non-degenerate output
     try:
     - script:
         content: |
-          SVC=$(kubectl get svc vllm-qwen25-7b-engine-service -n vllm -o jsonpath='{.spec.clusterIP}')
-          RESPONSE=$(curl -sf http://$SVC/v1/chat/completions \
+          SVC=$(kubectl get svc vllm-router-service -n vllm -o jsonpath='{.spec.clusterIP}')
+          K=$(kubectl get secret vllm-api-key -n vllm -o jsonpath='{.data.token}' | base64 -d | tr -d '\r\n')
+          [ -n "$K" ] || { echo "vllm/vllm-api-key token is missing or empty"; exit 1; }
+          RESPONSE=$(printf 'Authorization: Bearer %s\n' "$K" \
+            | curl -sf --max-time 120 -H @- http://$SVC/v1/chat/completions \
             -H "Content-Type: application/json" \
             -d '{
               "model": "Qwen/Qwen2.5-7B-Instruct-AWQ",
@@ -94,3 +209,38 @@ spec:
           assert completion_tokens > 0, f'completion_tokens not > 0: {completion_tokens}'
           print(f'Chat completion OK: content={content!r} finish_reason={finish_reason} prompt_tokens={prompt_tokens} completion_tokens={completion_tokens}')
           "
+
+  - name: gateway-with-key-accepted
+    description: https://vllm.verticon.com/v1/chat/completions with the key gets 200 through kgateway
+    try:
+    - script:
+        content: |
+          K=$(kubectl get secret vllm-api-key -n vllm -o jsonpath='{.data.token}' | base64 -d | tr -d '\r\n')
+          [ -n "$K" ] || { echo "vllm/vllm-api-key token is missing or empty"; exit 1; }
+          CODE=$(printf 'Authorization: Bearer %s\n' "$K" \
+            | curl -s -o /dev/null -w '%{http_code}' --max-time 60 -H @- \
+            --resolve vllm.verticon.com:443:192.168.0.224 \
+            https://vllm.verticon.com/v1/chat/completions \
+            -H 'Content-Type: application/json' \
+            -d '{"model": "Qwen/Qwen2.5-7B-Instruct-AWQ", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 5}')
+          [ "$CODE" = "200" ] || { echo "gateway valid-key request returned $CODE, expected 200"; exit 1; }
+          echo "Gateway valid-key request accepted with 200"
+
+  - name: engine-not-reachable-directly
+    description: The engine ClusterIP (/invocations, no key needed there) is not reachable from outside the router pods (#167, D2)
+    try:
+    - script:
+        content: |
+          # Calico always lets a host reach its own local pods, so this check
+          # only means something when run from a node other than the engine's.
+          ENGINE_NODE=$(kubectl get pod -n vllm -l app.kubernetes.io/component=serving-engine -o jsonpath='{.items[0].spec.nodeName}')
+          if [ "$(hostname -s)" = "$ENGINE_NODE" ]; then
+            echo "Skipped: running on the engine node ($ENGINE_NODE), where host-to-pod traffic is always allowed"
+            exit 0
+          fi
+          SVC=$(kubectl get svc vllm-qwen25-7b-engine-service -n vllm -o jsonpath='{.spec.clusterIP}')
+          # Dropped packets: curl times out (exit 28) and prints 000. GET is
+          # enough: the policy drops the TCP connection before any HTTP.
+          CODE=$(curl -s -o /dev/null -w '%{http_code}' --connect-timeout 5 --max-time 8 http://$SVC/invocations || true)
+          [ "$CODE" = "000" ] || { echo "engine /invocations answered HTTP $CODE from $(hostname -s); NetworkPolicy not enforced"; exit 1; }
+          echo "Engine ClusterIP is not reachable from $(hostname -s) (connection dropped)"

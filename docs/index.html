@@ -327,7 +327,7 @@
     <tr>
       <td><strong>vLLM</strong></td>
       <td><a href="https://vllm.verticon.com" target="_blank" rel="noopener">vllm.verticon.com</a></td>
-      <td>OpenAI-compatible LLM inference API</td>
+      <td>OpenAI-compatible LLM inference API (API key required, #167)</td>
     </tr>
     <tr>
       <td><strong>Jellyfin</strong></td>
@@ -457,7 +457,7 @@
   <a href="vllm.html" class="doc-card">
     <div class="doc-card-icon">🤖</div>
     <div class="doc-card-title">vLLM — Self-Hosted LLM Inference</div>
-    <div class="doc-card-desc">OpenAI-compatible chat API running Qwen2.5-7B on whale's GPU — architecture, model config, API usage examples, and the in-progress kagent tool-calling integration.</div>
+    <div class="doc-card-desc">OpenAI-compatible chat API running Qwen2.5-7B on whale's GPU — architecture, model config, API key and usage examples, engine NetworkPolicy, and consumers.</div>
     <span class="doc-card-tag tag-html">HTML</span>
   </a>
 
@@ -625,9 +625,9 @@
     </tr>
     <tr>
       <td><strong>vLLM</strong> <span class="ep-tag tag-ci">AI</span></td>
-      <td><code>http://192.168.0.218/v1</code><br><span class="ep-ip">192.168.0.218 · port 80</span></td>
+      <td><code>https://vllm.verticon.com/v1</code><br><span class="ep-ip">192.168.0.218 · port 80 (plain HTTP, legacy until #169 — never send the key here)</span></td>
       <td><code>vllm-router-service.vllm.svc:80</code></td>
-      <td>OpenAI-compatible LLM inference API. Use as base URL in agents and SDKs (<code>/v1/chat/completions</code> etc.). Metrics on port 9000.</td>
+      <td>OpenAI-compatible LLM inference API. Use <code>https://vllm.verticon.com/v1</code> as base URL in agents and SDKs (<code>/v1/chat/completions</code> etc.). <code>/v1/*</code> needs <code>Authorization: Bearer</code> with the key from <code>~/.config/verticon/vllm-api-key</code> (#167). Metrics on port 9000.</td>
     </tr>
     <tr>
       <td><strong>Cosmo Router</strong> <span class="ep-tag tag-ci">GraphQL</span></td>
