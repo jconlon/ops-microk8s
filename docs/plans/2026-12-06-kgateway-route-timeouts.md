@@ -18,7 +18,8 @@ Fix only the routes that are really affected and whose backend requires a login.
 - [x] coder round 2 (2026-12-06): non-blocking review fixes, no values changed. N1 jellyfin comment now says only /Items login is verified (stream auth to verify after deploy); N2 SSE step captures the HTTP status with `-w '%{http_code}'` and prints it on failure (still passes only on exit 28); N3 skill quick check notes 504 + exit 0; N5 skill cert-expiry line updated (#159 shipped 2026-12-05, desktop only, off-box #165).
 - [ ] reviewer + auditor
 - [x] documenter (2026-12-06): CLAUDE.md kgateway entry (route-timeouts bullet), docs/networking.html kgateway section (route-timeouts paragraph), README.md "Adding a New DNS Name" step 3 (one sentence on `timeouts.request`).
-- [ ] release Phase 1 / user gate / Phase 2
+- [x] release Phase 1 (commit) — `fde9af5` (local, not pushed)
+- [ ] user gate → release Phase 2 (push + verify)
 
 ## Researcher findings (2026-12-06, read-only)
 
