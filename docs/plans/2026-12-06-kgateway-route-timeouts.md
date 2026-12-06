@@ -19,7 +19,22 @@ Fix only the routes that are really affected and whose backend requires a login.
 - [ ] reviewer + auditor
 - [x] documenter (2026-12-06): CLAUDE.md kgateway entry (route-timeouts bullet), docs/networking.html kgateway section (route-timeouts paragraph), README.md "Adding a New DNS Name" step 3 (one sentence on `timeouts.request`).
 - [x] release Phase 1 (commit) — `fde9af5` (local, not pushed)
-- [ ] user gate → release Phase 2 (push + verify)
+- [x] user gate → release Phase 2 (push + verify), 2026-12-06. Results:
+  - Push: `94e8045..e79deca` (`fde9af5` fix + `e79deca` SHA record), pushed manually by the user.
+    Hard refresh of `kgateway-resources`; it is Synced/Healthy at `e79deca`, with no conditions and no out-of-sync resources.
+  - HTTPRoutes: argocd, jellyfin, registry, s3, prometheus, vllm are Accepted and ResolvedRefs True, with `timeouts.request`
+    `0s`, `0s`, `1h`, `1h`, `5m`, `10m`. The other routes are unchanged.
+  - Envoy config dump (`cluster-gateway-5cf94db877-gtt5b`, admin 19000 via port-forward): `route.timeout` per `https-<svc>`:
+    argocd `0s`, jellyfin `0s`, registry `3600s`, s3 `3600s`, prometheus `300s`, vllm `600s`. All others default-15s, as intended.
+  - Behaviour through the gateway:
+    - Prometheus `/api/v1/notifications/live`: HTTP 200, held for the full 20 s, curl exit 28.
+    - vLLM streamed chat completion (`max_tokens` 1200): HTTP 200, held for the full 60 s, stopped by curl's own `--max-time`
+      (exit 28). A shorter 400-token run finished on its own at 8.8 s and does not test the cut.
+    - ArgoCD `/api/v1/stream/applications`: HTTP 200, held for 20 s (831 KB). The token came from the CLI config, passed on stdin, never printed.
+  - Jellyfin stream auth (N1): NOT VERIFIABLE WITHOUT LOGIN. No item id could be obtained without credentials, so no stream request was made. The route is not changed either way.
+  - Harbor large-layer pull: not run (optional in the task).
+  - Tests: `just test-suite kgateway` PASS 1/1. `just test` PASS 18/18. `just pods-unhealthy`: no unhealthy pods.
+  - Pending user check: a Jellyfin stream (direct-play of a large file) played while logged in should run past 15 s.
 
 ## Researcher findings (2026-12-06, read-only)
 
