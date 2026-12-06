@@ -85,7 +85,7 @@ Never use the string form (`vllmApiKey: "<key>"`): it puts the key into the valu
 
 ### Key plumbing
 - GSM secret: **`vllm-api-key`**. Generate it with `openssl rand -hex 32` (recommended). The user may use their vault instead, so lengths vary: checks are only "non-empty, no CR/LF".
-- `teller/.teller-vllm.yml`: add `VLLM_API_KEY: path: projects/1000827005146/secrets/vllm-api-key/versions/latest` next to `HF_TOKEN`. Add a comment block that mirrors `.teller-argo-events.yml`: create, verify by byte count, rotation, ordering. Fix `project: dot` → `ops-microk8s` (cosmetic, optional).
+- `teller/.teller-vllm.yml`: add `VLLM_API_KEY: path: projects/1000827005146/secrets/vllm-api-key/versions/latest` next to `HF_TOKEN`. **Update (2026-12-06):** the `HF_TOKEN` entry was dead (GSM `huggingface-token` never existed; added in 95f736f, #50, "for future gated model support") and teller fails the whole run when any path is missing, so it blocked every #167 teller command; it was removed. Nothing uses an HF token (the model is public and cached on the PVC). Add a comment block that mirrors `.teller-argo-events.yml`: create, verify by byte count, rotation, ordering. Fix `project: dot` → `ops-microk8s` (cosmetic, optional).
 - K8s Secrets, key `token`, created out-of-band by teller and not tracked by ArgoCD, so prune leaves them alone:
   - `vllm/vllm-api-key`;
   - `freshrss/vllm-api-key`, for streams.
@@ -154,6 +154,8 @@ Order matters: the values change goes live on push, and the engine has no rollou
    - GSM secret `vllm-api-key`;
    - K8s Secrets `vllm/vllm-api-key` and `freshrss/vllm-api-key` (key `token`);
    - workstation file `~/.config/verticon/vllm-api-key` (mode 600).
+
+   **Done 2026-12-06, not via teller:** the dead `HF_TOKEN` entry made teller fail (`Secret [.../huggingface-token] not found`), so the two K8s Secrets and the workstation file were created directly with `gcloud secrets versions access latest --secret=vllm-api-key | kubectl create secret generic vllm-api-key ... --from-file=token=/dev/stdin` (and the same `gcloud` output to the workstation file). The entry has since been removed, so the teller runbook works again for rotation.
 
    Verify without printing: `wc -c` (non-zero), CR/LF count 0, and `cmp` between the vllm Secret, the freshrss Secret and the workstation file (silent = match).
 3. **Push** the commit. ArgoCD syncs the values change (both Deployments get `VLLM_API_KEY`).

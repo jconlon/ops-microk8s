@@ -322,7 +322,7 @@ ops-microk8s/
 │   ├── .teller-kafka-connect.yml # Kafka Connect: freshrss DB role + Ceph RGW S3 creds
 │   ├── .teller-pgadmin.yml       # pgAdmin login password
 │   ├── .teller-postgresql.yml    # PostgreSQL backup S3 credentials (Ceph RGW)
-│   ├── .teller-vllm.yml          # Hugging Face token + vLLM API key (#167)
+│   ├── .teller-vllm.yml          # vLLM API key (#167)
 │   └── .teller-wallabag.yml      # Wallabag DB password + secret key
 ├── argoCD-apps/                  # ArgoCD application definitions
 │   ├── argocd-self-managed.yaml

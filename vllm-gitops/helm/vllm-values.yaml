@@ -76,7 +76,9 @@ servingEngineSpec:
                 - "rtx2000-ada"
 
       # To switch to a gated model (e.g. meta-llama/Meta-Llama-3.1-8B-Instruct):
-      #   1. Add HF_TOKEN to Google Secret Manager as 'huggingface-token'
-      #   2. Run: teller run --config teller/.teller-vllm.yml -- <kubectl create secret command>
-      #   3. Set hf_token here or reference the existing secret
+      #   1. Add a GSM secret (e.g. 'huggingface-token') and a matching entry in
+      #      teller/.teller-vllm.yml (there is none today: the old HF_TOKEN entry
+      #      pointed at a GSM secret that never existed and was removed, #167)
+      #   2. Create a K8s Secret from it in the vllm namespace with teller
+      #   3. Set modelSpec.hf_token: {secretName: <secret>, secretKey: <key>} here
       #   4. Update modelURL above
