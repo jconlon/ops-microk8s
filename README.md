@@ -810,7 +810,7 @@ ops-microk8s/
                  - name: Strict-Transport-Security
                    value: "max-age=31536000"
    ```
-   `sectionName: https-<service>` is required: a route without it would also try to attach to the port-80 `http` listener, which only accepts routes from `kgateway-system`. The HSTS filter (#154) is required on every HTTPS route — `just test-suite kgateway` checks it on every Gateway HTTPS hostname. No redirect route is needed: the catch-all `http-to-https-redirect` already covers the new host.
+   `sectionName: https-<service>` is required: a route without it would also try to attach to the port-80 `http` listener, which only accepts routes from `kgateway-system`. The HSTS filter (#154) is required on every HTTPS route — `just test-suite kgateway` checks it on every Gateway HTTPS hostname. No redirect route is needed: the catch-all `http-to-https-redirect` already covers the new host. If the backend streams (SSE, long API calls, large downloads), also set `timeouts.request` on the rule: Envoy's default route timeout cuts every request at 15 s (#158; `0s` only for backends that require a login, otherwise a finite value such as `5m` or `1h`).
 4. **Add a Cloudflare A record** pointing at `192.168.0.224` (DNS only, not proxied) — same as before, just a different target IP.
 5. Commit and push — ArgoCD auto-syncs `kgateway-resources-app` and `cert-manager-resources-app` (both watch subdirectories, `directory.recurse: true` required). Verify: `kubectl get httproute,certificate -A` and `curl --resolve <service>.verticon.com:443:192.168.0.224 https://<service>.verticon.com/`.
 

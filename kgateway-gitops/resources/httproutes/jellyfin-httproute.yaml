@@ -33,3 +33,12 @@ spec:
             set:
               - name: Strict-Transport-Security
                 value: "max-age=31536000"
+      # Issue #158: authenticated media streams (direct play / progressive
+      # download) last hours; Envoy's 15s default route timeout would reset any
+      # whose upstream transfer outlasts 15s. "0s" disables the route timeout
+      # (GEP-1742). /Items requires login; stream-endpoint auth not yet verified
+      # (item ids are GUIDs); verify after deploy, switch to a finite value if
+      # streams are served without a token. backendRequest is deliberately
+      # unset: kgateway prefers it over request when both are set (no retry).
+      timeouts:
+        request: "0s"

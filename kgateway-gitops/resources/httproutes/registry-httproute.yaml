@@ -33,3 +33,11 @@ spec:
             set:
               - name: Strict-Transport-Security
                 value: "max-age=31536000"
+      # Issue #158: Harbor storage uses disableredirect, so every blob byte
+      # crosses the gateway; Envoy's 15s default route timeout reset large or
+      # slow layer pulls (136 MB at 1 MB/s cut at ~17s). Finite 1h, not "0s",
+      # because pulls of public projects are anonymous. backendRequest is
+      # deliberately unset: kgateway prefers it over request when both are set
+      # (no retry).
+      timeouts:
+        request: "1h"

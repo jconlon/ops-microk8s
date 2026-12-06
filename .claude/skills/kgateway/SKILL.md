@@ -48,7 +48,27 @@ specific topology.
   (`Strict-Transport-Security: max-age=31536000`, no includeSubDomains/preload;
   #154) — `just test-suite kgateway` checks it on every Gateway HTTPS hostname.
   With HSTS a failed cert renewal is a hard browser error for up to a year;
-  undo by sending `max-age=0`. Cert-expiry alerting is follow-up #159.
+  undo by sending `max-age=0`. Cert-expiry alerting shipped 2026-12-05 (#159):
+  PrometheusRule `monitoring/cert-manager-alerts`, delivered only to the
+  desktop (`ops alertmanager notify`); off-box channel is #165.
+- **Envoy's 15 s default route timeout** applies to every HTTPRoute rule that
+  sets no `timeouts` (#149, #158). It resets SSE/streaming responses at exactly
+  15 s (curl: `HTTP/2 stream … INTERNAL_ERROR`, exit 92) and returns
+  `504 upstream request timeout` for slow non-streamed replies. The timer
+  starts after the full request has been received, so slow uploads are not
+  cut, but large/slow downloads are. Set `rules[].timeouts.request` on routes
+  with long-lived or streaming traffic: `"0s"` (none) only for authenticated
+  backends, a finite value (`5m`, `1h`) otherwise. Do not also set
+  `timeouts.backendRequest` unless intended: without `retry`, kgateway uses
+  `backendRequest` as the route timeout instead of `request`. Envoy's 5 min
+  stream idle timeout still applies (kgateway `TrafficPolicy`
+  `timeouts.streamIdle` to change it). Check a live route with
+  `curl -sN --max-time 20 …`: exit 28 = OK, 92/18 = cut; a slow non-streamed
+  reply shows up as `504` with curl exit 0 (add `-w '%{http_code}'`).
+- **Websocket upgrades are disabled** on `cluster-gateway` (no
+  `upgrade_configs`): any `Upgrade: websocket` request gets an Envoy `403` with
+  an empty body. Enabling them needs a `ListenerPolicy`
+  (`httpSettings.upgradeConfig.enabledUpgrades: [websocket]`) — tracked in #166.
 - This machine's local resolver caches the old A record for its TTL right
   after a Cloudflare DNS change (up to ~1-2 min) — check with `dig @1.1.1.1`
   for the real, current answer before concluding something's broken.

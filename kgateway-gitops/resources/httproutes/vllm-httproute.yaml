@@ -35,3 +35,10 @@ spec:
             set:
               - name: Strict-Transport-Security
                 value: "max-age=31536000"
+      # Issue #158: long or streamed completions were cut at 15s by Envoy's
+      # default route timeout (streams reset, non-stream calls got 504). Finite
+      # 10m because vLLM has no API key yet (#167), so this bounds an anonymous
+      # GPU request. backendRequest is deliberately unset: kgateway prefers it
+      # over request when both are set (no retry).
+      timeouts:
+        request: "10m"

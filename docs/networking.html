@@ -282,6 +282,19 @@ Static files on mullet's local disk (no Kubernetes involved at all)
   (<a href="https://github.com/jconlon/ops-microk8s/issues/159">#159</a>) — see the cert-manager alerts below.
 </p>
 <p>
+  <strong>Route timeouts (<a href="https://github.com/jconlon/ops-microk8s/issues/149">#149</a>,
+  <a href="https://github.com/jconlon/ops-microk8s/issues/158">#158</a>).</strong>
+  Envoy (kgateway v2.3.5) cuts every request at a <strong>15 s default route timeout</strong> unless the
+  <code>HTTPRoute</code> sets <code>rules[].timeouts.request</code>; this resets SSE streams, long completions and
+  large downloads. Long-lived routes set it: workflows, argocd and jellyfin <code>0s</code> (disabled — used only for
+  backends that require a login); registry and s3 <code>1h</code>; prometheus <code>5m</code> (no auth); vllm
+  <code>10m</code> (no auth; an API key is <a href="https://github.com/jconlon/ops-microk8s/issues/167">#167</a>).
+  <code>backendRequest</code> stays unset, because kgateway prefers it over <code>request</code>. Envoy's 5 min stream
+  idle timeout still applies on every route, so a quiet SSE tab reconnects every 5 min. Websocket upgrades are
+  currently rejected with 403 on every host (<a href="https://github.com/jconlon/ops-microk8s/issues/166">#166</a>).
+  <code>just test-suite kgateway</code> checks the timeout values.
+</p>
+<p>
   <strong>cert-manager</strong> (<code>cert-manager</code> namespace) issues the certificates: a
   <code>ClusterIssuer</code> (<code>letsencrypt-http01</code> — name predates the DNS-01 correction,
   the mechanism is DNS-01) with a <code>dns01.cloudflare</code> solver, referencing a Cloudflare API

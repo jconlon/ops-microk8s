@@ -34,3 +34,11 @@ spec:
             set:
               - name: Strict-Transport-Security
                 value: "max-age=31536000"
+      # Issue #158: the Prometheus UI's SSE stream /api/v1/notifications/live
+      # was reset at 15s by Envoy's default route timeout (685 of 751 requests
+      # cut). The backend is unauthenticated, so the limit stays finite; 5m
+      # behaves like "0s" here because Envoy's 5 min stream idle timeout ends
+      # the quiet stream first. backendRequest is deliberately unset: kgateway
+      # prefers it over request when both are set (no retry).
+      timeouts:
+        request: "5m"

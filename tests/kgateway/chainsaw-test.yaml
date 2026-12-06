@@ -121,6 +121,20 @@ spec:
               [ "$STATUS" = "200" ] || [ "$STATUS" = "302" ] || \
                 { echo "Expected 200/302, got: $STATUS"; exit 1; }
               echo "Prometheus reachable via Gateway: $STATUS"
+    - name: prometheus-sse-survives-15s-route-timeout
+      # Issue #158: Envoy's 15 s default route timeout reset the Prometheus UI's
+      # SSE stream. The stream must outlive 15 s: curl must hit its own
+      # --max-time (exit 28), not a reset (18/92) or a 504.
+      try:
+        - script:
+            timeout: 40s
+            content: |
+              STATUS=$(curl -sN -o /dev/null -w '%{http_code}' --max-time 20 \
+                --resolve prometheus.verticon.com:443:192.168.0.224 \
+                https://prometheus.verticon.com/api/v1/notifications/live)
+              RC=$?
+              [ "$RC" = "28" ] || { echo "Expected curl exit 28 (stream held 20 s), got exit $RC, HTTP $STATUS (exit 18/92 = reset by the 15 s route timeout; exit 0 + 504 = route timeout on a non-streamed reply; exit 0 + 503 = Prometheus subscriber cap)"; exit 1; }
+              echo "Prometheus SSE survived 20 s through the Gateway"
     - name: alertmanager-certificate-ready
       try:
         - assert:
@@ -293,6 +307,65 @@ spec:
                 namespace: argo-workflows
               spec:
                 (rules[0].timeouts.request): "0s"
+    - name: httproute-timeouts-raised
+      # Issue #158: the same 15s default cut ArgoCD/Prometheus SSE streams,
+      # Jellyfin media, large Harbor/S3 downloads and vLLM completions. "0s"
+      # only on authenticated backends; finite values elsewhere.
+      try:
+        - assert:
+            resource:
+              apiVersion: gateway.networking.k8s.io/v1
+              kind: HTTPRoute
+              metadata:
+                name: argocd
+                namespace: argocd
+              spec:
+                (rules[0].timeouts.request): "0s"
+        - assert:
+            resource:
+              apiVersion: gateway.networking.k8s.io/v1
+              kind: HTTPRoute
+              metadata:
+                name: jellyfin
+                namespace: jellyfin
+              spec:
+                (rules[0].timeouts.request): "0s"
+        - assert:
+            resource:
+              apiVersion: gateway.networking.k8s.io/v1
+              kind: HTTPRoute
+              metadata:
+                name: registry
+                namespace: harbor
+              spec:
+                (rules[0].timeouts.request): "1h"
+        - assert:
+            resource:
+              apiVersion: gateway.networking.k8s.io/v1
+              kind: HTTPRoute
+              metadata:
+                name: s3
+                namespace: rook-ceph
+              spec:
+                (rules[0].timeouts.request): "1h"
+        - assert:
+            resource:
+              apiVersion: gateway.networking.k8s.io/v1
+              kind: HTTPRoute
+              metadata:
+                name: prometheus
+                namespace: monitoring
+              spec:
+                (rules[0].timeouts.request): "5m"
+        - assert:
+            resource:
+              apiVersion: gateway.networking.k8s.io/v1
+              kind: HTTPRoute
+              metadata:
+                name: vllm
+                namespace: vllm
+              spec:
+                (rules[0].timeouts.request): "10m"
     - name: workflows-reachable-via-gateway
       try:
         - script:

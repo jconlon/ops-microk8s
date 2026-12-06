@@ -34,3 +34,10 @@ spec:
             set:
               - name: Strict-Transport-Security
                 value: "max-age=31536000"
+      # Issue #158: large object GETs (music/pictures sync, restores) whose
+      # upstream transfer outlasts 15s are reset by Envoy's 15s default route
+      # timeout. Finite 1h bound rather than "0s". backendRequest is
+      # deliberately unset: kgateway prefers it over request when both are set
+      # (no retry).
+      timeouts:
+        request: "1h"

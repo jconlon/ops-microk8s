@@ -33,3 +33,11 @@ spec:
             set:
               - name: Strict-Transport-Security
                 value: "max-age=31536000"
+      # Issue #158: the ArgoCD UI holds authenticated SSE watches
+      # (/api/v1/stream/applications, resource tree, follow logs) that Envoy's
+      # 15s default route timeout reset at exactly 15s. "0s" disables the route
+      # timeout (GEP-1742), as for workflows (#149); the backend requires a
+      # login. backendRequest is deliberately unset: kgateway prefers it over
+      # request when both are set (no retry), which would re-impose a limit.
+      timeouts:
+        request: "0s"
