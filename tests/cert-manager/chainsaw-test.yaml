@@ -43,3 +43,125 @@ spec:
                 name: letsencrypt-http01
               status:
                 (conditions[?type == 'Ready'].status | [0]): "True"
+    # --- Issue #159: certificate expiry / Ready alerting -------------------------------
+    # Read-only: queries https://prometheus.verticon.com; never creates a firing alert.
+    - name: cert-manager-servicemonitor-present
+      description: The cert-manager chart's ServiceMonitor exists (prometheus.servicemonitor.enabled)
+      try:
+        - assert:
+            resource:
+              apiVersion: monitoring.coreos.com/v1
+              kind: ServiceMonitor
+              metadata:
+                name: cert-manager
+                namespace: cert-manager
+              spec:
+                endpoints:
+                  - honorLabels: true
+    # Each Prometheus step retries up to 6 times, 20 s apart, to cover the first scrape and
+    # the rule reload right after an ArgoCD sync.
+    - name: certificate-metrics-scraped
+      description: Prometheus has expiry, renewal and Ready metrics for every Certificate in kgateway-system
+      try:
+        - script:
+            timeout: 4m
+            content: |
+              PROM=https://prometheus.verticon.com
+              CERTS=$(kubectl get certificate -n kgateway-system -o jsonpath='{.items[*].metadata.name}')
+              [ -n "$CERTS" ] || { echo "no Certificates found in kgateway-system"; exit 1; }
+              check() {
+                FAILED=0
+                for METRIC in certmanager_certificate_expiration_timestamp_seconds certmanager_certificate_renewal_timestamp_seconds certmanager_certificate_ready_status; do
+                  RESULT=$(curl -sfG --data-urlencode "query=${METRIC}{namespace=\"kgateway-system\"}" "$PROM/api/v1/query") \
+                    || { echo "FAIL: Prometheus query for $METRIC failed"; return 1; }
+                  MISSING=$(echo "$RESULT" | CERTS="$CERTS" python3 -c '
+              import json, os, sys
+              got = {r["metric"].get("name") for r in json.load(sys.stdin)["data"]["result"]}
+              print(" ".join(sorted(set(os.environ["CERTS"].split()) - got)))')
+                  if [ -n "$MISSING" ]; then
+                    echo "FAIL $METRIC: no series for: $MISSING"; FAILED=1
+                  else
+                    echo "PASS $METRIC: series for all $(echo $CERTS | wc -w) Certificates"
+                  fi
+                done
+                return $FAILED
+              }
+              for TRY in 1 2 3 4 5 6; do
+                check && exit 0
+                [ "$TRY" -lt 6 ] && { echo "retry $TRY/6 in 20s"; sleep 20; }
+              done
+              exit 1
+    - name: cert-manager-alert-rules-loaded
+      description: Prometheus has loaded the cert-manager rule group with all six alerts, healthy
+      try:
+        - script:
+            timeout: 4m
+            content: |
+              check() {
+                curl -sfG --data-urlencode type=alert https://prometheus.verticon.com/api/v1/rules | python3 -c '
+              import json, sys
+              want = ["CertManagerCertificateMetricsAbsent", "CertificateExpired", "CertificateExpiringSoon",
+                      "CertificateExpiryCritical", "CertificateNotReady", "CertificateRenewalOverdue"]
+              groups = [g for g in json.load(sys.stdin)["data"]["groups"] if g["name"] == "cert-manager"]
+              if not groups:
+                  sys.exit("FAIL: rule group cert-manager not loaded")
+              rules = {r["name"]: r for g in groups for r in g["rules"]}
+              failed = False
+              for n in want:
+                  r = rules.get(n)
+                  if r is None:
+                      print("FAIL " + n + ": not loaded"); failed = True
+                  elif r.get("health") == "err":
+                      print("FAIL " + n + ": " + str(r.get("lastError"))); failed = True
+                  else:
+                      print("PASS " + n + ": health=" + str(r.get("health")) + " state=" + str(r.get("state")))
+              sys.exit(1 if failed else 0)
+              '
+              }
+              for TRY in 1 2 3 4 5 6; do
+                check && exit 0
+                [ "$TRY" -lt 6 ] && { echo "retry $TRY/6 in 20s"; sleep 20; }
+              done
+              exit 1
+    - name: cert-manager-alert-expressions-evaluate
+      description: >-
+        The alert expressions evaluate against live data, compared per Certificate name: the
+        expiry expression with the threshold raised to 365 days and the renewal expression with
+        the threshold lowered to -365 days match every kgateway-system Certificate (any
+        certificate lifetime under a year, e.g. Let's Encrypt's 90 days or its planned 64/45
+        days), and every one reports Ready=True. Queries only; no alert is created.
+      try:
+        - script:
+            timeout: 4m
+            content: |
+              # These queries copy the alert expressions in
+              # monitoring/rules/cert-manager-alerts.yaml (thresholds widened). Keep them in
+              # step with that file by hand when an expression changes.
+              PROM=https://prometheus.verticon.com
+              CERTS=$(kubectl get certificate -n kgateway-system -o jsonpath='{.items[*].metadata.name}')
+              [ -n "$CERTS" ] || { echo "no Certificates found in kgateway-system"; exit 1; }
+              # Prints the Certificate names the query does NOT return; fails if the query errors.
+              missing() {
+                curl -sfG --data-urlencode "query=$1" "$PROM/api/v1/query" | CERTS="$CERTS" python3 -c '
+              import json, os, sys
+              d = json.load(sys.stdin)
+              assert d["status"] == "success", d
+              got = {r["metric"].get("name") for r in d["data"]["result"]}
+              print(" ".join(sorted(set(os.environ["CERTS"].split()) - got)))'
+              }
+              expect_all() {
+                M=$(missing "$2") || { echo "FAIL $1: query failed"; return 1; }
+                if [ -z "$M" ]; then echo "PASS $1 for all $(echo $CERTS | wc -w) Certificates"; else echo "FAIL $1, missing: $M"; return 1; fi
+              }
+              check() {
+                FAILED=0
+                expect_all "expiry < 365d" 'certmanager_certificate_expiration_timestamp_seconds{namespace="kgateway-system"} - time() < 365 * 86400 and certmanager_certificate_expiration_timestamp_seconds{namespace="kgateway-system"} - time() >= -365 * 86400' || FAILED=1
+                expect_all "renewal overdue > -365d" 'time() - certmanager_certificate_renewal_timestamp_seconds{namespace="kgateway-system"} > -365 * 86400' || FAILED=1
+                expect_all "Ready=True" 'certmanager_certificate_ready_status{namespace="kgateway-system", condition="True"} == 1' || FAILED=1
+                return $FAILED
+              }
+              for TRY in 1 2 3 4 5 6; do
+                check && exit 0
+                [ "$TRY" -lt 6 ] && { echo "retry $TRY/6 in 20s"; sleep 20; }
+              done
+              exit 1

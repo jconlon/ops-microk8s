@@ -1,0 +1,148 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: cert-manager-alerts
+  namespace: monitoring
+  labels:
+    app: kube-prometheus-stack
+spec:
+  # Issue #159. Every kgateway HTTPS host sends Strict-Transport-Security max-age=31536000
+  # (#154), so a browser that has seen a host refuses click-through on a certificate error:
+  # a failed Let's Encrypt renewal is a hard outage, not a warning. These alerts give at
+  # least two weeks' notice. cert-manager renews at 2/3 of the certificate lifetime (30 days
+  # before expiry for today's 90-day Let's Encrypt certs), so under 14 days means renewal has
+  # already been failing for a long time (over two weeks for 90-day certs).
+  # Let's Encrypt plans shorter default lifetimes (about 64 days, then 45 days); when that
+  # happens, revisit the 14d and 3d thresholds below. CertificateRenewalOverdue compares
+  # against cert-manager's own renewal time, so it is lifetime-independent.
+  # ExpiringSoon covers [3d, 14d) and ExpiryCritical [0, 3d), so the two never fire together.
+  # A failed renewal leaves Ready=True while the old certificate is still valid, so
+  # CertificateNotReady does not catch it: CertificateRenewalOverdue does (renewal time
+  # passed by over 2 days), then the expiry alerts.
+  # Metrics come from the cert-manager chart's ServiceMonitor (honorLabels: true, so
+  # `namespace` is the Certificate's namespace) — cert-manager-gitops/helm/cert-manager-values.yaml.
+  groups:
+    - name: cert-manager
+      interval: 1m
+      rules:
+        - alert: CertificateRenewalOverdue
+          expr: time() - certmanager_certificate_renewal_timestamp_seconds > 2 * 86400
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: "Certificate {{ $labels.namespace }}/{{ $labels.name }} renewal is overdue by {{ $value | humanizeDuration }}"
+            description: >-
+              cert-manager Certificate {{ $labels.namespace }}/{{ $labels.name }} was due for
+              renewal {{ $value | humanizeDuration }} ago (over 2 days) and has not renewed.
+              The old certificate is still valid, so Ready stays True and CertificateNotReady
+              does not fire: renewal is failing. Check the Certificate's CertificateRequest,
+              Order and Challenge, and failedIssuanceAttempts / lastFailureTime in the
+              Certificate status. The host sends HSTS max-age=31536000: once the certificate
+              expires, browsers that have visited it get a hard error with no click-through.
+            runbook: >-
+              kubectl get certificate -n {{ $labels.namespace }} {{ $labels.name }} -o
+              jsonpath='{.status}' (failedIssuanceAttempts, lastFailureTime, renewalTime);
+              kubectl get certificaterequest,order,challenge -n {{ $labels.namespace }};
+              check the Cloudflare DNS-01 API token Secret in cert-manager
+              (teller/.teller-cert-manager.yml) and the cert-manager controller logs.
+
+        - alert: CertificateExpiringSoon
+          expr: >-
+            certmanager_certificate_expiration_timestamp_seconds - time() < 14 * 86400
+            and certmanager_certificate_expiration_timestamp_seconds - time() >= 3 * 86400
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: "Certificate {{ $labels.namespace }}/{{ $labels.name }} expires in {{ $value | humanizeDuration }}"
+            description: >-
+              cert-manager Certificate {{ $labels.namespace }}/{{ $labels.name }} expires in
+              {{ $value | humanizeDuration }} (under 14 days), so renewal (due at 2/3 of the
+              lifetime, 30 days before expiry for 90-day certs) is failing. The host sends HSTS max-age=31536000: once the certificate
+              expires, browsers that have visited it get a hard error with no click-through.
+            runbook: >-
+              kubectl describe certificate -n {{ $labels.namespace }} {{ $labels.name }};
+              then its CertificateRequest, Order and Challenge (kubectl get
+              certificaterequest,order,challenge -n {{ $labels.namespace }});
+              check the Cloudflare DNS-01 API token Secret in cert-manager
+              (teller/.teller-cert-manager.yml) and the cert-manager controller logs.
+
+        - alert: CertificateExpiryCritical
+          expr: >-
+            certmanager_certificate_expiration_timestamp_seconds - time() < 3 * 86400
+            and certmanager_certificate_expiration_timestamp_seconds - time() >= 0
+          for: 10m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Certificate {{ $labels.namespace }}/{{ $labels.name }} expires in {{ $value | humanizeDuration }}"
+            description: >-
+              cert-manager Certificate {{ $labels.namespace }}/{{ $labels.name }} expires in
+              {{ $value | humanizeDuration }} (under 3 days). With HSTS max-age=31536000 an
+              expired certificate locks browsers out of the host with no click-through, for up
+              to a year of cached HSTS. Fix renewal now.
+            runbook: >-
+              kubectl describe certificate -n {{ $labels.namespace }} {{ $labels.name }};
+              then its CertificateRequest, Order and Challenge (kubectl get
+              certificaterequest,order,challenge -n {{ $labels.namespace }});
+              check the Cloudflare DNS-01 API token Secret in cert-manager
+              (teller/.teller-cert-manager.yml) and the cert-manager controller logs.
+
+        - alert: CertificateExpired
+          # Value is the time since expiry (positive), so the wording never shows a negative duration.
+          expr: time() - certmanager_certificate_expiration_timestamp_seconds > 0
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Certificate {{ $labels.namespace }}/{{ $labels.name }} expired {{ $value | humanizeDuration }} ago"
+            description: >-
+              cert-manager Certificate {{ $labels.namespace }}/{{ $labels.name }} expired
+              {{ $value | humanizeDuration }} ago. With HSTS max-age=31536000 browsers that have
+              visited the host get a hard error with no click-through until a new certificate is
+              issued. Fix issuance now.
+            runbook: >-
+              kubectl describe certificate -n {{ $labels.namespace }} {{ $labels.name }};
+              then its CertificateRequest, Order and Challenge (kubectl get
+              certificaterequest,order,challenge -n {{ $labels.namespace }});
+              check the Cloudflare DNS-01 API token Secret in cert-manager
+              (teller/.teller-cert-manager.yml) and the cert-manager controller logs.
+
+        - alert: CertificateNotReady
+          expr: certmanager_certificate_ready_status{condition!="True"} == 1
+          for: 1h
+          labels:
+            severity: critical
+          annotations:
+            summary: "Certificate {{ $labels.namespace }}/{{ $labels.name }} is not Ready ({{ $labels.condition }})"
+            description: >-
+              cert-manager Certificate {{ $labels.namespace }}/{{ $labels.name }} has had
+              Ready={{ $labels.condition }} for over 1 hour: the Certificate has no valid
+              certificate matching its spec (first issuance failing, the Secret missing or
+              invalid, or the spec changed and reissue failing). A failed renewal while the old
+              certificate is still valid keeps Ready=True and is caught by
+              CertificateRenewalOverdue instead. The host sends HSTS max-age=31536000, so
+              browsers get a hard error with no click-through on a bad certificate.
+            runbook: >-
+              kubectl describe certificate -n {{ $labels.namespace }} {{ $labels.name }};
+              then its CertificateRequest, Order and Challenge (kubectl get
+              certificaterequest,order,challenge -n {{ $labels.namespace }});
+              check the Cloudflare DNS-01 API token Secret in cert-manager
+              (teller/.teller-cert-manager.yml) and the cert-manager controller logs.
+
+        - alert: CertManagerCertificateMetricsAbsent
+          expr: absent(certmanager_certificate_expiration_timestamp_seconds)
+          for: 30m
+          labels:
+            severity: warning
+            namespace: cert-manager
+          annotations:
+            summary: "No cert-manager certificate metrics in Prometheus"
+            description: >-
+              certmanager_certificate_expiration_timestamp_seconds has been absent for 30 minutes:
+              cert-manager is down or its ServiceMonitor scrape is broken, so the certificate
+              expiry alerts above cannot fire.
+            runbook: >-
+              kubectl get pods,servicemonitor -n cert-manager; check the cert-manager target on
+              https://prometheus.verticon.com/targets; just test-suite cert-manager.

@@ -278,8 +278,8 @@ Static files on mullet's local disk (no Kubernetes involved at all)
   had includeSubDomains). Grafana <code>root_url</code> and Prometheus/Alertmanager <code>externalUrl</code> use https.
   <code>just test-suite kgateway</code> checks the 301 and the HSTS header on every Gateway HTTPS hostname.
   <strong>Caveat:</strong> with HSTS, a failed cert renewal is a hard browser error with no click-through for up to a
-  year; to undo, send <code>max-age=0</code>. Cert-expiry alerting is follow-up
-  <a href="https://github.com/jconlon/ops-microk8s/issues/159">#159</a>.
+  year; to undo, send <code>max-age=0</code>. Cert-expiry alerting is in place
+  (<a href="https://github.com/jconlon/ops-microk8s/issues/159">#159</a>) — see the cert-manager alerts below.
 </p>
 <p>
   <strong>cert-manager</strong> (<code>cert-manager</code> namespace) issues the certificates: a
@@ -288,6 +288,31 @@ Static files on mullet's local disk (no Kubernetes involved at all)
   token Secret (<code>cloudflare-api-token-secret</code>, bootstrapped via
   <code>teller/.teller-cert-manager.yml</code>). One <code>Certificate</code> resource per hostname.
 </p>
+<p>
+  <strong>Expiry and Ready alerting (<a href="https://github.com/jconlon/ops-microk8s/issues/159">#159</a>).</strong>
+  The chart's ServiceMonitor <code>cert-manager/cert-manager</code> (<code>honorLabels: true</code>) feeds
+  PrometheusRule <code>monitoring/cert-manager-alerts</code> (<code>monitoring/rules/cert-manager-alerts.yaml</code>,
+  ArgoCD app <code>cluster-rules</code>). <code>just test-suite cert-manager</code> checks the ServiceMonitor, the
+  metrics for every <code>kgateway-system</code> Certificate, the six loaded rules and that their expressions
+  evaluate (queries only; no alert is fired).
+</p>
+<table>
+  <thead><tr><th>Alert</th><th>Severity</th><th>Fires when</th></tr></thead>
+  <tbody>
+    <tr><td><code>CertificateExpiringSoon</code></td><td>warning</td><td>under 14 days to expiry</td></tr>
+    <tr><td><code>CertificateExpiryCritical</code></td><td>critical</td><td>under 3 days to expiry</td></tr>
+    <tr><td><code>CertificateExpired</code></td><td>critical</td><td>the certificate has expired</td></tr>
+    <tr><td><code>CertificateRenewalOverdue</code></td><td>warning</td><td>over 2 days past the planned renewal time; catches a failed renewal while Ready stays True</td></tr>
+    <tr><td><code>CertificateNotReady</code></td><td>critical</td><td>Ready is not True for 1h</td></tr>
+    <tr><td><code>CertManagerCertificateMetricsAbsent</code></td><td>warning</td><td>certificate metrics absent for 30 min</td></tr>
+  </tbody>
+</table>
+<div class="callout callout-warn">
+  <strong>Single delivery channel.</strong> Alertmanager's receiver is <code>null</code>: these alerts reach you only
+  through the desktop poller <code>ops alertmanager notify</code> (<a href="notifications.html">Notifications</a>).
+  An off-workstation channel and a Watchdog dead-man's switch are
+  <a href="https://github.com/jconlon/ops-microk8s/issues/165">#165</a>.
+</div>
 
 <table>
   <thead><tr><th>Item</th><th>Path / command</th></tr></thead>
@@ -298,6 +323,7 @@ Static files on mullet's local disk (no Kubernetes involved at all)
     <tr><td>ClusterIssuer</td><td><code>kubectl get clusterissuer letsencrypt-http01</code></td></tr>
     <tr><td>Gateway manifests (git)</td><td><code>kgateway-gitops/resources/</code></td></tr>
     <tr><td>Certificate manifests (git)</td><td><code>cert-manager-gitops/resources/certificates/</code></td></tr>
+    <tr><td>Cert alert rules (git)</td><td><code>monitoring/rules/cert-manager-alerts.yaml</code></td></tr>
   </tbody>
 </table>
 

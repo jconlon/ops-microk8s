@@ -8,3 +8,19 @@ config:
   apiVersion: controller.config.cert-manager.io/v1alpha1
   kind: ControllerConfiguration
   enableGatewayAPI: true
+
+# Prometheus scraping (issue #159): the chart's ServiceMonitor scrapes the controller,
+# cainjector and webhook on port 9402 (http-metrics). kube-prometheus-stack selects every
+# ServiceMonitor cluster-wide (serviceMonitorSelector: {} in
+# monitoring/helm/prometheus-only-values.yaml), so no extra labels are needed.
+# honorLabels: true keeps the Certificate's own `namespace` label on the certmanager_certificate_*
+# series; with false, Prometheus renames it to `exported_namespace` (the target namespace,
+# cert-manager, wins), and the alert/test queries would not see kgateway-system.
+# Enabling this also drops the chart's prometheus.io/* pod annotations from all three
+# Deployments, so the controller, cainjector and webhook each roll out once on sync.
+# Alert rules: monitoring/rules/cert-manager-alerts.yaml (cluster-rules app).
+prometheus:
+  enabled: true
+  servicemonitor:
+    enabled: true
+    honorLabels: true
