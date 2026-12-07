@@ -72,7 +72,8 @@ The vLLM router Service `vllm/vllm-router-service` stops being a MetalLB LoadBal
 - [x] research (2026-12-07)
 - [x] coder: freshrss changes + ops-microk8s values/test/plan, uncommitted (2026-12-07). Render diff: Service only. Server dry-run: in-place patch, same clusterIP, no nodePorts.
 - [x] review (round 2 fixes applied; no blocking items)
-- [ ] Phase 1: freshrss commit + push; ArgoCD synced; streams pod rolled
+- [x] release Phase 1 (commit only, 2026-12-07, not pushed): freshrss `ac3df7a` (master), ops-microk8s `341b62e` (main)
+- [ ] Phase 1 push: freshrss `ac3df7a` push first (user gate); ArgoCD synced; streams pod rolled
 - [ ] Phase 2: verify router logs show the streams pod IP and 200s
 - [ ] Phase 3: ops-microk8s commit + push; `just test-suite vllm` and `just test-suite kgateway` pass; `.218` released
 - [x] docs (documenter); #157 note
