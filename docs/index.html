@@ -625,9 +625,9 @@
     </tr>
     <tr>
       <td><strong>vLLM</strong> <span class="ep-tag tag-ci">AI</span></td>
-      <td><code>https://vllm.verticon.com/v1</code><br><span class="ep-ip">192.168.0.218 · port 80 (plain HTTP, legacy until #169 — never send the key here)</span></td>
+      <td><code>https://vllm.verticon.com/v1</code><br><span class="ep-ip">via kgateway 192.168.0.224 · router Service is ClusterIP (#169)</span></td>
       <td><code>vllm-router-service.vllm.svc:80</code></td>
-      <td>OpenAI-compatible LLM inference API. Use <code>https://vllm.verticon.com/v1</code> as base URL in agents and SDKs (<code>/v1/chat/completions</code> etc.). <code>/v1/*</code> needs <code>Authorization: Bearer</code> with the key from <code>~/.config/verticon/vllm-api-key</code> (#167). Metrics on port 9000.</td>
+      <td>OpenAI-compatible LLM inference API. Use <code>https://vllm.verticon.com/v1</code> as base URL in agents and SDKs (<code>/v1/chat/completions</code> etc.). Chat completions (<code>/v1/*</code> except <code>/v1/models</code>, which the router answers without a key) need <code>Authorization: Bearer</code> with the key from <code>~/.config/verticon/vllm-api-key</code> (#167). In-cluster: <code>http://vllm-router-service.vllm.svc.cluster.local</code>. Metrics on port 9000.</td>
     </tr>
     <tr>
       <td><strong>Cosmo Router</strong> <span class="ep-tag tag-ci">GraphQL</span></td>

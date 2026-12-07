@@ -244,3 +244,30 @@ spec:
           CODE=$(curl -s -o /dev/null -w '%{http_code}' --connect-timeout 5 --max-time 8 http://$SVC/invocations || true)
           [ "$CODE" = "000" ] || { echo "engine /invocations answered HTTP $CODE from $(hostname -s); NetworkPolicy not enforced"; exit 1; }
           echo "Engine ClusterIP is not reachable from $(hostname -s) (connection dropped)"
+
+  - name: router-service-cluster-ip
+    description: vllm-router-service is ClusterIP only, with no MetalLB IP and no NodePort (kgateway is the only external entry point, issue #169)
+    try:
+    # Last step on purpose: a leftover LoadBalancer must not hide the API
+    # checks above. Suite-default assert timeout: right after a push ArgoCD
+    # may need about 3 min to patch the Service.
+    - assert:
+        resource:
+          apiVersion: v1
+          kind: Service
+          metadata:
+            name: vllm-router-service
+            namespace: vllm
+          spec:
+            type: ClusterIP
+    - script:
+        content: |
+          # No curl to the former LB IP 192.168.0.218: MetalLB may hand it to
+          # another Service later, so an answer there would prove nothing.
+          LB=$(kubectl get svc vllm-router-service -n vllm \
+            -o jsonpath='{.status.loadBalancer.ingress}{.spec.loadBalancerIP}' 2>/dev/null)
+          [ -z "$LB" ] || { echo "vllm-router-service still has a LoadBalancer IP: $LB"; exit 1; }
+          NP=$(kubectl get svc vllm-router-service -n vllm \
+            -o jsonpath='{.spec.ports[*].nodePort}' 2>/dev/null)
+          [ -z "$NP" ] || { echo "vllm-router-service still has a NodePort: $NP"; exit 1; }
+          echo "vllm-router-service is ClusterIP with no LoadBalancer IP and no NodePort"

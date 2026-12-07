@@ -1,8 +1,13 @@
 routerSpec:
   tag: "v0.1.11"
-  serviceType: LoadBalancer
-  serviceAnnotations:
-    metallb.universe.tf/loadBalancerIPs: "192.168.0.218"
+  # ClusterIP only (issue #169): the plain-HTTP MetalLB LB 192.168.0.218 is
+  # retired. The only external entry is https://vllm.verticon.com via kgateway;
+  # in-cluster callers (freshrss-streams) use the router Service DNS name
+  # http://vllm-router-service.vllm.svc.cluster.local (port 80). The chart
+  # always renders an extra lmcache port 9000 that nothing listens on; with
+  # ClusterIP it is cluster-internal only (no NodePort). Chart default is
+  # ClusterIP too; set explicitly so the intent is visible.
+  serviceType: ClusterIP
   # Chart default (1000Mi request/limit) crash-looped with a bare SIGKILL
   # (exit 137) on every cold start after the 2026-07-26 whale reboot — no
   # OOMKilled reason, no kernel/journal OOM evidence, no kubelet Unhealthy

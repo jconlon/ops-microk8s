@@ -272,15 +272,26 @@ the problem itself is still being figured out. That maps directly onto this depl
   <thead><tr><th>Access</th><th>Address</th><th>Use</th></tr></thead>
   <tbody>
     <tr><td>External (kgateway, HTTPS)</td><td><a href="https://vllm.verticon.com">vllm.verticon.com</a></td><td>API calls from the LAN — the only address to send the key to</td></tr>
-    <tr><td>Internal (cluster)</td><td><code>http://vllm-router-service.vllm.svc.cluster.local/v1</code></td><td>In-cluster clients</td></tr>
-    <tr><td>External (MetalLB, plain HTTP)</td><td><code>http://192.168.0.218/v1</code></td><td>Legacy: used only by freshrss-streams until it moves to the in-cluster address (<a href="https://github.com/jconlon/ops-microk8s/issues/169">#169</a>, after <a href="https://github.com/jconlon/ops-microk8s/issues/168">#168</a>). Never send the key here — it would cross the LAN in cleartext.</td></tr>
+    <tr><td>Internal (cluster)</td><td><code>http://vllm-router-service.vllm.svc.cluster.local/v1</code></td><td>In-cluster clients (freshrss-streams)</td></tr>
   </tbody>
 </table>
+<p>The router Service is ClusterIP (<a href="https://github.com/jconlon/ops-microk8s/issues/169">#169</a>), so
+kgateway is the only entry from outside the cluster, as for Argo Workflows
+(<a href="https://github.com/jconlon/ops-microk8s/issues/152">#152</a>). The former plain-HTTP MetalLB LB
+<code>192.168.0.218</code> (NodePorts 31390 and 30189) is gone and <code>.218</code> is free in the MetalLB pool.</p>
+<div class="callout">
+  <strong>In-cluster traffic is not encrypted.</strong> No LAN-facing plain-HTTP vLLM endpoint remains, but calls
+  inside the cluster — freshrss-streams → router included, with its key — still travel as plain HTTP over the pod
+  network (Calico VXLAN, no WireGuard), like every in-cluster service. Accepted per
+  <a href="https://github.com/jconlon/ops-microk8s/issues/167">#167</a> D1.
+</div>
 
 <h3 id="api-key">API key</h3>
-<p>Since <a href="https://github.com/jconlon/ops-microk8s/issues/167">#167</a> every <code>/v1/*</code> request
-needs <code>Authorization: Bearer &lt;key&gt;</code>. A request with no key or a wrong key gets <code>401</code>.
-<code>/health</code> stays open. The engine checks the key; the router passes the client's header through and uses
+<p>Since <a href="https://github.com/jconlon/ops-microk8s/issues/167">#167</a> chat completions, and every other
+<code>/v1/*</code> route the router forwards to the engine, need <code>Authorization: Bearer &lt;key&gt;</code>.
+A request with no key or a wrong key gets <code>401</code>. <code>/health</code> stays open, and so does
+<code>/v1/models</code>: the router answers it itself, without a key, both through the gateway and in-cluster, so a
+<code>200</code> there does not prove the key works. The engine checks the key; the router passes the client's header through and uses
 the same key for its own <code>/v1/models</code> discovery calls to the engine.</p>
 <table>
   <thead><tr><th>Where</th><th>What</th></tr></thead>
@@ -302,7 +313,7 @@ the same key for its own <code>/v1/models</code> discovery calls to the engine.<
 <p>Read the key from the workstation file and pass the header to curl on stdin (<code>-H @-</code>), so it never
 appears in argv or on screen:</p>
 
-<pre># List available models
+<pre># List available models (the router answers without a key; sending it does no harm)
 printf 'Authorization: Bearer %s\n' "$(cat ~/.config/verticon/vllm-api-key)" \
   | curl -s -H @- https://vllm.verticon.com/v1/models | jq .
 
@@ -361,9 +372,10 @@ reach the engine on TCP 8000, and the router forwards only its own <code>/v1/*</
 <p><a href="https://github.com/jconlon/freshrss-streams">freshrss-streams</a> (part of the
 <a href="https://github.com/jconlon/freshrss">freshrss</a> enrichment pipeline) is an active production
 consumer — not manual/ad hoc. It calls this vLLM instance's OpenAI-compatible chat-completions API at
-<code>http://192.168.0.218</code> (the legacy plain-HTTP LB; it moves to the in-cluster router address in
-<a href="https://github.com/jconlon/ops-microk8s/issues/169">#169</a>, and sends the key from Secret
-<code>freshrss/vllm-api-key</code> once <a href="https://github.com/jconlon/ops-microk8s/issues/168">#168</a> ships)
+the in-cluster router Service <code>http://vllm-router-service.vllm.svc.cluster.local</code>
+(<a href="https://github.com/jconlon/ops-microk8s/issues/169">#169</a>; formerly the plain-HTTP LB
+<code>192.168.0.218</code>), sending the key from Secret <code>freshrss/vllm-api-key</code>
+(<a href="https://github.com/jconlon/ops-microk8s/issues/168">#168</a>),
 with model <code>Qwen/Qwen2.5-7B-Instruct-AWQ</code> to summarise
 extracted article text (Boilerpipe-extracted, per-entry) into the pipeline's <code>summary</code> /
 <code>vi_summary_bullets</code> output fields. Bounded to <code>THREAD_POOL_SIZE=2</code> concurrent
@@ -410,7 +422,8 @@ kubectl get pods -n vllm -o wide
 
 # Run vLLM chainsaw tests (ArgoCD health, pod Ready, NetworkPolicy, key Secret, /health,
 # 401 without/with a wrong key, /v1/models + chat with the key, gateway 401/200,
-# engine not directly reachable). Reads the key from the Secret without printing it.
+# engine not directly reachable, router Service ClusterIP with no LoadBalancer IP and
+# no NodePort). Reads the key from the Secret without printing it.
 just test-suite vllm
 
 # After a push that changes argoCD-apps/vllm-app.yaml (chart pin 0.1.14, manifests source):

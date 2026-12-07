@@ -370,6 +370,8 @@ Static files on mullet's local disk (no Kubernetes involved at all)
   services like PostgreSQL/S3/Kafka that don't go through either proxy).
   <code>192.168.0.209</code> (the old plain-HTTP Argo Workflows LB) is free again: argo-server is
   ClusterIP and reachable only through kgateway (<a href="https://github.com/jconlon/ops-microk8s/issues/152">#152</a>).
+  <code>192.168.0.218</code> (the old plain-HTTP vLLM LB) is free again too: the vLLM router Service is
+  ClusterIP and reachable only through kgateway (<a href="https://github.com/jconlon/ops-microk8s/issues/169">#169</a>).
 </p>
 
 <!-- ── Adding a new service ───────────────────────────────────────── -->
@@ -499,7 +501,7 @@ listener, etc.), or an HTTP(S) service that for some reason still needs the old 
     <tr><td><code>kafka.verticon.com</code></td><td>Kafka UI</td></tr>
     <tr><td><code>s3.verticon.com</code></td><td>Ceph RGW / S3</td></tr>
     <tr><td><code>schema-registry.verticon.com</code></td><td>Apicurio Registry</td></tr>
-    <tr><td><code>vllm.verticon.com</code></td><td>vLLM (OpenAI-compatible API) — net-new, never had a Caddy entry; <code>/v1/*</code> needs an API key (<a href="https://github.com/jconlon/ops-microk8s/issues/167">#167</a>)</td></tr>
+    <tr><td><code>vllm.verticon.com</code></td><td>vLLM (OpenAI-compatible API) — net-new, never had a Caddy entry; chat completions (<code>/v1/*</code> except <code>/v1/models</code>) need an API key (<a href="https://github.com/jconlon/ops-microk8s/issues/167">#167</a>); router Service is ClusterIP (<a href="https://github.com/jconlon/ops-microk8s/issues/169">#169</a>)</td></tr>
     <tr><td><code>jellyfin.verticon.com</code></td><td>Jellyfin media server — net-new (#116), never had a Caddy entry</td></tr>
   </tbody>
 </table>

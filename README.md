@@ -502,17 +502,18 @@ vLLM deployed via the [production-stack](https://github.com/vllm-project/product
 | Access          | Address                                                  | Use                              |
 | --------------- | -------------------------------------------------------- | -------------------------------- |
 | External (kgateway, HTTPS) | `https://vllm.verticon.com/v1`                 | API calls from workstation       |
-| Internal (cluster) | `http://vllm-router-service.vllm.svc.cluster.local/v1` | in-cluster clients             |
-| External (MetalLB, plain HTTP) | `http://192.168.0.218/v1`                  | legacy, only for freshrss-streams until #169; never send the key here |
+| Internal (cluster) | `http://vllm-router-service.vllm.svc.cluster.local/v1` | in-cluster clients (freshrss-streams) |
+
+The router Service is ClusterIP (#169): kgateway is the only entry from outside the cluster. The former plain-HTTP MetalLB LB `192.168.0.218` (NodePorts 31390/30189) is gone and `.218` is free in the MetalLB pool. In-cluster traffic, streams → router included, is still unencrypted pod-network traffic (Calico VXLAN, no WireGuard), as for every in-cluster service — accepted per #167 D1.
 
 ### API Access
 
 The API is OpenAI-compatible. Use `https://vllm.verticon.com/v1` as the base URL.
 
-**API key (#167):** every `/v1/*` request needs `Authorization: Bearer <key>`; without it (or with a wrong key) the API answers `401`. `/health` stays open. The key lives in GSM `vllm-api-key`; teller (`teller/.teller-vllm.yml`, see its runbook comment) writes it to the K8s Secret `vllm-api-key` (key `token`) in the `vllm` and `freshrss` namespaces and to the workstation file `~/.config/verticon/vllm-api-key` (mode 600). Read the key from that file and pass the header to curl on stdin, so it never appears in argv or on screen. Send the key only over HTTPS (`https://vllm.verticon.com`), never to the plain-HTTP LB `192.168.0.218`.
+**API key (#167):** chat completions, and every other `/v1/*` route the router forwards to the engine, need `Authorization: Bearer <key>`; without it (or with a wrong key) the API answers `401`. `/health` stays open, and so does `/v1/models`: the router answers it itself without a key (through the gateway and in-cluster), so a `200` there does not prove the key works. The key lives in GSM `vllm-api-key`; teller (`teller/.teller-vllm.yml`, see its runbook comment) writes it to the K8s Secret `vllm-api-key` (key `token`) in the `vllm` and `freshrss` namespaces and to the workstation file `~/.config/verticon/vllm-api-key` (mode 600). Read the key from that file and pass the header to curl on stdin, so it never appears in argv or on screen. From outside the cluster, send the key only over HTTPS (`https://vllm.verticon.com`).
 
 ```bash
-# List available models
+# List available models (the router answers without a key; sending it does no harm)
 printf 'Authorization: Bearer %s\n' "$(cat ~/.config/verticon/vllm-api-key)" \
   | curl -s -H @- https://vllm.verticon.com/v1/models | jq .
 
@@ -562,7 +563,8 @@ print(response.choices[0].message.content)
 just vllm-status
 
 # Run vLLM chainsaw tests (ArgoCD health, pod Ready, NetworkPolicy, key Secret, /health,
-# 401 without/with a wrong key, /v1/models + chat with the key, gateway 401/200, engine not directly reachable)
+# 401 without/with a wrong key, /v1/models + chat with the key, gateway 401/200, engine not directly reachable,
+# router Service ClusterIP with no LoadBalancer IP and no NodePort)
 just test-suite vllm
 ```
 
