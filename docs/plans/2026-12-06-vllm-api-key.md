@@ -27,7 +27,16 @@ Require an API key. The key comes from GSM, through teller, into a K8s Secret; i
 - [x] coder round 2 (2026-12-06): dev-mode warning in values; workstation-file `chmod 600` in the teller runbook (`project: dot` kept: every other teller file uses `dot`, and teller only uses it as a label); tests: wait for router model discovery before the 401 checks, empty/missing Secret fails the step, `vllm-models-endpoint` reworded, new valid-key-through-gateway step; release runbook + rollback below; D1 tracked in #169.
 - [x] documenter (2026-12-06): CLAUDE.md (route-timeout bullet, new vLLM Key Components entry, service-access key note, `.teller-vllm.yml` file-structure line), README.md (component line, addresses, API key + examples over https with the key from the workstation file, rotation, NetworkPolicy, test description, chart pin + unmanaged-Application apply, tree, service table), docs/vllm.html (stat card, access table, API key + NetworkPolicy sections, examples, consumer note, ops commands), docs/networking.html (route timeout, hostname table), docs/index.html (endpoint rows, doc card). scripts/README.md's teller table does not list `.teller-vllm.yml`, so it was left as is.
 - [x] release Phase 1 (commit) — `827b993` (local, not pushed; push held until #168 ships and the Secret exists)
-- [ ] user gate → release Phase 2 (push + verify)
+- [x] release Phase 2 (verify), 2026-12-07, after whale's reboot (the outage in the pre-reboot record is over; the engine was Ready from the post-reboot start). Results:
+  - Engine `vllm-qwen25-7b-deployment-vllm-7bbdf54d59-z8jp5` Running, Ready, 0 restarts. Router Ready (5 restarts recorded on it).
+  - ArgoCD `vllm` Synced/Healthy, chart 0.1.14, revision `d36f42a` for the values and manifests.
+  - NetworkPolicy `vllm-engine-allow-router-only` present.
+  - `just test-suite vllm`: PASS 1/1, all 14 steps including api-key-secret-present, chat-completion-without-key-rejected, chat-completion-wrong-key-rejected, gateway-without-key-rejected, gateway-with-key-accepted, engine-not-reachable-directly (run from mullet, not the engine node, so the check is meaningful). The first background run was cut off; the foreground rerun is the result.
+  - Gateway spot checks by hand (no key printed): wrong key with the real model → 401; no key with the real model → 401. An unknown model name with a wrong key returns 404 from the router before the key is checked (not a fault).
+  - `just test-suite kgateway`: PASS 1/1. `just test`: PASS 19/19. `just pods-unhealthy`: no unhealthy pods.
+  - freshrss-streams `deploy/streams` 1/1 Ready, 0 restarts, image `36fab21`. `VLLM_API_KEY` set (checked by presence only). 0 "401/unauthorized" lines and 0 vLLM error lines in its log since 07:00 UTC.
+  - Cleanups (approved 2026-12-06): NOT DONE. The Bash command to delete Secret `vllm/hf-token-secret` was denied by the auto-mode permission classifier. The Secret has one key, `token`, with an empty value, and no pod, Deployment, StatefulSet, Job or repo file references it. A read-only `du` of the Qwen model caches in the engine pod gave no output, so the cache size is not measured. Nothing was deleted. Both need a user decision.
+- [ ] user gate → release Phase 2 post-verify items: the cleanups above, `vllm/vllm-secrets` and `vllm/vllm-api-key` untouched.
 
 ## Researcher (2026-12-06, read-only)
 

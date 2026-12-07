@@ -89,8 +89,14 @@ Steps 2 and 3 fail until the change is pushed and ArgoCD syncs.
   - Rules: `KuredRebootStuck` health=ok and `KuredRebootLoop` health=ok. `max by (node) (max_over_time(kured_reboot_required[15m])) >= 0` returns 8 rows.
   - Flagged: whale `kured_reboot_required`=1 (expected). carp, gold, mullet, puffer, squid, trout, tuna all 0. No non-GPU node was flagged.
   - `just pods-unhealthy`: vllm engine `vllm-qwen25-7b-deployment-vllm-7bbdf54d59-s4m2h` in CrashLoopBackOff (the known NVML mismatch, expected until whale reboots). Also a `freshrss-streams-8h74j-create-pr` pod in argo-workflows, from a new CI run; not investigated here.
-- [ ] release Phase 2, post-reboot (pending the whale reboot in the 02:00–06:00 EST window): loaded nvidia module = 580.196.07 afterwards; `kured_reboot_required{node="whale"}` back to 0; vLLM engine Ready; `KuredRebootLoop` stays quiet. Then the `changes(node_boot_time_seconds{node="whale"}[1d])` check below.
-- [ ] follow-up after whale's next reboot: `changes(node_boot_time_seconds{node="whale"}[1d])` = 1 (2 means a clock step double-counts; switch to `sum by (node) (resets((node_time_seconds - node_boot_time_seconds)[3d:5m]))`, see Notes)
+- [x] release Phase 2, post-reboot (2026-12-07, checked by the orchestrator's task m-kshaxv3d-9b027d57bd3c8f6a):
+  - whale rebooted at 2026-12-07 07:31:07 UTC (02:31 EST, inside the window); whale is schedulable (`unschedulable` empty).
+  - Loaded NVIDIA module (`/proc/driver/nvidia/version` via a debug pod, deleted afterwards): 580.196.07.
+  - `kured_reboot_required` = 0 on all eight nodes.
+  - `changes(node_boot_time_seconds{node="whale"}[1d])` = 1 (no clock-step double count).
+  - No Kured alert firing or pending. `just test-suite kured` PASS 1/1 (run before this record, from the post-reboot task).
+  - vLLM engine Ready with 0 restarts; see the #167 plan for the vLLM results.
+- [x] follow-up after whale's next reboot (2026-12-07): `changes(node_boot_time_seconds{node="whale"}[1d])` = 1 (no clock-step double count) (2 means a clock step double-counts; switch to `sum by (node) (resets((node_time_seconds - node_boot_time_seconds)[3d:5m]))`, see Notes)
 
 ## Notes
 - **Follow-up after whale's next reboot:** `changes(node_boot_time_seconds{node="whale"}[1d])` must be 1. If it is 2, a clock step (NTP correcting the clock after boot shifts `node_boot_time_seconds`) double-counts, and `KuredRebootLoop` should switch to the step-insensitive variant `sum by (node) (resets((node_time_seconds - node_boot_time_seconds)[3d:5m]))`.
