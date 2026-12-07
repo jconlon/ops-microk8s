@@ -255,6 +255,12 @@ notify-send was chosen instead because:</p>
       <td><code>kured-gitops/monitoring/kured-alerts.yaml</code> — <a href="https://github.com/jconlon/ops-microk8s/issues/43">#43</a>, see also <a href="kured.html">kured.html</a></td>
     </tr>
     <tr>
+      <td><code>KuredRebootLoop</code></td>
+      <td>A node booted 3 or more times in 3 days (a kured reboot loop, or repeated manual/crash reboots)</td>
+      <td><span class="badge badge-yellow">warning</span></td>
+      <td><code>kured-gitops/monitoring/kured-alerts.yaml</code> — <a href="https://github.com/jconlon/ops-microk8s/issues/171">#171</a>, see also <a href="kured.html#reboot-loop">kured.html</a></td>
+    </tr>
+    <tr>
       <td><code>MulletRootDiskHigh</code></td>
       <td>mullet root filesystem &gt;75% full</td>
       <td><span class="badge badge-yellow">warning</span></td>

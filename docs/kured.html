@@ -161,7 +161,7 @@
 
 <p class="breadcrumb"><a href="index.html">ops-microk8s</a> › Kured Memory Leak</p>
 <h1>Kured Memory Leak</h1>
-<p class="subtitle">Recurring goroutine hang in kured's reboot-check loop, plus stuck-reboot alerting — history, mitigations, and durable fixes · Updated 2026-08-29</p>
+<p class="subtitle">Recurring goroutine hang in kured's reboot-check loop, plus the reboot sentinel and reboot alerting — history, mitigations, and durable fixes · Updated 2026-12-06</p>
 
 <div class="callout callout-warn">
   <strong>Status: mitigated, not fixed.</strong> No kured release has resolved the underlying hang.
@@ -245,6 +245,48 @@ kubectl get jobs -n kube-system -l job-name=kured-restart</pre>
   at the same point. Only a pod restart clears it.
 </div>
 
+<h2 id="sentinel">Reboot Sentinel — When kured Reboots a Node</h2>
+<p>kured does not just watch <code>/var/run/reboot-required</code>. It runs a
+<code>rebootSentinelCommand</code> (<code>kured-gitops/helm/kured-values.yaml</code>) every
+<code>--period</code> (1h) on each node; exit 0 means "reboot needed", and the reboot then happens in the
+next <code>02:00–06:00</code> window, one node at a time.</p>
+<table>
+  <thead><tr><th>Condition</th><th>Why it is needed</th><th>Issue</th></tr></thead>
+  <tbody>
+    <tr>
+      <td><code>/var/run/reboot-required</code> exists</td>
+      <td>Set by update-notifier and package postinst scripts during unattended-upgrades</td>
+      <td>—</td>
+    </tr>
+    <tr>
+      <td>Running kernel older than the newest installed kernel</td>
+      <td>On Livepatch nodes update-notifier never writes the flag for kernel packages</td>
+      <td><a href="https://github.com/jconlon/ops-microk8s/issues/133">#133</a></td>
+    </tr>
+    <tr>
+      <td>Loaded NVIDIA module (<code>/sys/module/nvidia/version</code>) differs from the on-disk module (<code>modinfo -F version nvidia</code>)</td>
+      <td>A driver-only DKMS upgrade on whale writes no flag and changes no kernel, yet every new GPU container fails with <code>nvml error: driver/library version mismatch</code> until a reboot</td>
+      <td><a href="https://github.com/jconlon/ops-microk8s/issues/171">#171</a></td>
+    </tr>
+  </tbody>
+</table>
+<p>The NVIDIA condition was added after unattended-upgrades upgraded whale's host driver from
+<code>580.178.04</code> to <code>580.196.07</code> on 2026-12-04; vLLM went down on 2026-12-06 when
+#167 recreated the engine pod. The same upgrade had also landed on 2026-05-21, 2026-07-25 and
+2026-09-11. kured now reboots whale in the next window after such an upgrade, which costs about
+8–10 min of vLLM downtime, roughly once a quarter.</p>
+<div class="callout callout-tip">
+  <strong>Fail-safe.</strong> On a node with no nvidia module loaded (every node except whale) the
+  NVIDIA condition never asks for a reboot. If <code>modinfo</code> fails or prints nothing — for
+  example because the DKMS build failed, so there is no module for the running kernel — there is no
+  reboot either (a reboot would not help; that case shows up only as failing GPU pods).
+</div>
+<p><code>just test-suite kured</code> checks that the DaemonSet is ready on all 8 nodes, that the
+rendered <code>--reboot-sentinel-command</code> contains all three conditions and the fail-safe
+guards, and that both alert rules below are loaded. It does not evaluate the command on a node; to
+do that read-only, see the debug-pod check in
+<code>docs/plans/2026-12-06-kured-nvidia-mismatch.md</code>.</p>
+
 <h2 id="alerting">Prometheus Alert — Stuck Reboots (Issue #43)</h2>
 <p>Separate from the memory leak above: <a href="https://github.com/jconlon/ops-microk8s/issues/43">issue #43</a>
 tracks a related gap from an earlier incident (#42) where a stuck drain on <code>squid</code> went
@@ -253,11 +295,18 @@ undetected for days. <code>kured-gitops/monitoring/kured-alerts.yaml</code> adds
 directly) and a <code>PrometheusRule</code>:</p>
 
 <pre>alert: KuredRebootStuck
-expr:  kured_reboot_required == 1
+expr:  max by (node) (max_over_time(kured_reboot_required[15m])) == 1
 for:   48h</pre>
 
+<p>The expression drops the <code>pod</code> label on purpose. The daily 04:00 UTC rollout restart
+of the kured DaemonSet (see the memory-leak section above, #101) gives every node a new pod, so
+<code>kured_reboot_required</code> starts a new series each day. The original
+<code>kured_reboot_required == 1</code> therefore restarted its 48h pending timer daily and could never
+fire (fixed 2026-12-06 with #171). <code>max by (node)</code> merges the series and
+<code>max_over_time(...[15m])</code> bridges the restart gap.</p>
+
 <p><code>kured_reboot_required</code> is a gauge kured already exposes on <code>:8080/metrics</code>
-(one series per node). Fires if a node has needed a reboot continuously for 48h — two full
+(one series per kured pod, merged per node by the expression). Fires if a node has needed a reboot continuously for 48h — two full
 reboot-window cycles (<code>02:00–06:00 America/New_York</code>, checked hourly per
 <code>kured-values.yaml</code>) — which gives real margin above the ~20h a node can legitimately wait
 if it needs a reboot just after the window closes for the night.</p>
@@ -290,7 +339,39 @@ actually reaches you (desktop notification on mullet, not just the Alertmanager 
   legitimately long-pending reboot.
 </div>
 
-<pre># Confirm the rule is loaded and healthy
+<h3 id="reboot-loop">KuredRebootLoop — reboot loops (Issue #171)</h3>
+<p><code>KuredRebootStuck</code> is not a reliable reboot-loop signal: each reboot takes the node's
+kured metric away, and if that gap is longer than the 15m bridge its <code>for: 48h</code> timer
+restarts, so a nightly loop may never reach 48h. A second rule counts boots instead:</p>
+
+<pre>alert: KuredRebootLoop
+expr:  sum by (node) (changes(node_boot_time_seconds{job="node-exporter"}[3d])) >= 3
+severity: warning   (no for)</pre>
+
+<p>kured reboots a node at most once per night, so 3 boots in 3 days means its sentinel keeps
+returning "reboot needed" after each boot (or repeated manual or crash reboots, also worth a look).
+The main risk it guards against: if whale's initramfs ever carried an older <code>nvidia.ko</code>,
+each boot would load the old module again and the NVIDIA condition would reboot whale every night.
+On 2026-12-06 the initramfs held no <code>nvidia.ko</code>, so this does not happen today.</p>
+<p>The boot time comes from node-exporter: one series per node, which only changes on a real
+reboot or a clock step (a follow-up check after whale's next reboot is in the plan).
+<code>sum by (node)</code> merges the series when the node-exporter pod is recreated; a boot that
+happens during that recreation is not counted. The alert keeps firing for up to 3 days after a loop
+ends, until the old boots leave the window.</p>
+<p>The runbook is in the alert description: check each sentinel condition on the node; for the
+NVIDIA case run <code>lsinitramfs /boot/initrd.img-$(uname -r) | grep nvidia</code> and
+<code>dkms status</code>. To stop all kured reboots while you fix the node, take the lock by hand:</p>
+<pre>kubectl -n kube-system annotate ds kured weave.works/kured-node-lock='{"nodeID":"manual"}'
+# afterwards:
+kubectl -n kube-system annotate ds kured weave.works/kured-node-lock-</pre>
+<div class="callout callout-warn">
+  <strong>Retention caveat.</strong> Prometheus retention is size-capped at 40GiB, so it actually
+  holds only about 4 days of data (although <code>retention.time</code> is 15d). The 3-day window
+  fits, but only just; if retention shrinks further, the alert undercounts boots.
+</div>
+
+<pre># Confirm the rules are loaded and healthy
+just test-suite kured
 kubectl get prometheusrule kured-alerts -n monitoring
 # Or query Prometheus directly:
 #   http_requests: GET /api/v1/rules  (look for group "kured")

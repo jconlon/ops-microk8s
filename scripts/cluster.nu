@@ -80,7 +80,8 @@ def "main cluster node-status" [
     )
 
     # kured exports kured_reboot_required{node} = 1 when its sentinel command
-    # (reboot-required flag OR newer kernel installed) fires, 0 otherwise.
+    # (reboot-required flag OR newer kernel installed OR loaded NVIDIA module
+    # differs from the installed one, #171) fires, 0 otherwise.
     let reboot_query = 'kured_reboot_required'
     let reboot_data = (
         http get $"($url)/api/v1/query?query=($reboot_query | url encode)"

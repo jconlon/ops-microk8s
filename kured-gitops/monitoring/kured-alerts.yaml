@@ -9,6 +9,18 @@
 # window — worst case ~20h of legitimate waiting, plus up to 1h of
 # check-period slop. `for: 48h` (two full reboot-window cycles) gives
 # real margin above that normal-case ceiling before firing.
+#
+# KuredRebootStuck drops the pod label: the daily 04:00 UTC rollout restart
+# of the kured DaemonSet (kured-gitops/cronjob/kured-restart-cronjob.yaml,
+# issue #101) gives every node a new pod, so `kured_reboot_required` starts
+# a new series each day. A plain `kured_reboot_required == 1` therefore
+# restarted the 48h pending timer daily and could never fire.
+# `max by (node)` merges the series into one per node, and
+# `max_over_time(...[15m])` bridges the few scrapes missed while the old pod
+# stops and the new one starts. The `for` timer now resets only when the
+# node really stops needing a reboot (kured reports 0) or when the node's
+# kured metric is missing for more than 15 minutes (for example a reboot
+# that takes longer than that).
 apiVersion: monitoring.coreos.com/v1
 kind: PodMonitor
 metadata:
@@ -40,7 +52,7 @@ spec:
     - name: kured
       rules:
         - alert: KuredRebootStuck
-          expr: kured_reboot_required == 1
+          expr: max by (node) (max_over_time(kured_reboot_required[15m])) == 1
           for: 48h
           labels:
             severity: warning
@@ -57,3 +69,45 @@ spec:
               kubectl describe node {{ $labels.node }} | grep -A5 Taints;
               kubectl get pods -A --field-selector spec.nodeName={{ $labels.node }} | grep -v Running;
               kubectl logs -n kube-system -l app.kubernetes.io/name=kured --field-selector spec.nodeName={{ $labels.node }} --tail=100
+        # KuredRebootStuck is not a reliable reboot-loop signal: each reboot
+        # takes the node's kured metric away, and if the gap is longer than
+        # the 15m bridge (or the new pod first reports 0) its `for: 48h` timer
+        # restarts, so a nightly loop may never reach 48h. This alert counts
+        # boots instead (issue #171). The boot time
+        # comes from node-exporter (one series per node; a series only changes
+        # on a real reboot, or on a clock step - see the clock-step follow-up in
+        # docs/plans/2026-12-06-kured-nvidia-mismatch.md). sum by (node)
+        # merges the series when the node-exporter pod is recreated and the
+        # series splits; a boot that happens during that recreation (the
+        # change falls between the two series) is not counted. kured reboots
+        # a node at most once per nightly window, so 3 boots in 3 days is a
+        # nightly loop (or repeated manual/crash reboots, also worth a look).
+        # Note: Prometheus retention is size-capped (40GiB, ~4 days of data in
+        # 2026-12), so the 3d window must stay below that.
+        - alert: KuredRebootLoop
+          expr: sum by (node) (changes(node_boot_time_seconds{job="node-exporter"}[3d])) >= 3
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ $labels.node }} has booted {{ $value }} times in 3 days"
+            description: >-
+              {{ $labels.node }} has rebooted {{ $value }} times in the last 3 days. If kured
+              did it, its reboot sentinel (kured-gitops/helm/kured-values.yaml) keeps
+              returning "reboot needed" after each boot: a reboot loop. Check each sentinel
+              condition on the node: /var/run/reboot-required, running kernel older than
+              the newest installed one (issue #133), and the loaded NVIDIA module vs the
+              on-disk one (issue #171). For the NVIDIA case, check that the initramfs does
+              not carry an older nvidia.ko (lsinitramfs /boot/initrd.img-$(uname -r) | grep
+              nvidia) and that DKMS built the module for the running kernel (dkms status).
+              To stop all kured reboots while you fix the node, take the lock by hand:
+              kubectl -n kube-system annotate ds kured
+              weave.works/kured-node-lock='{"nodeID":"manual"}' and remove it afterwards
+              with: kubectl -n kube-system annotate ds kured weave.works/kured-node-lock-
+              The alert keeps firing for up to 3 days after a loop ends, until the
+              old boots leave the 3d window.
+            runbook: >-
+              kubectl get node {{ $labels.node }} -o jsonpath='{.metadata.annotations}';
+              kubectl logs -n kube-system -l app.kubernetes.io/name=kured --field-selector spec.nodeName={{ $labels.node }} --tail=100;
+              stop all kured reboots: kubectl -n kube-system annotate ds kured weave.works/kured-node-lock='{"nodeID":"manual"}';
+              remove the lock afterwards: kubectl -n kube-system annotate ds kured weave.works/kured-node-lock-;
+              see docs/plans/2026-12-06-kured-nvidia-mismatch.md for the read-only debug-pod sentinel check

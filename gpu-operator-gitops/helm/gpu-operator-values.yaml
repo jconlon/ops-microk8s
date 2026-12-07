@@ -1,6 +1,6 @@
 # NVIDIA GPU Operator Helm values for MicroK8s
 #
-# NVIDIA drivers (535) are pre-installed on whale — driver component disabled.
+# NVIDIA drivers (580 series, apt + DKMS) are pre-installed on whale — driver component disabled.
 # The toolkit DaemonSet installs nvidia-container-toolkit on the node and
 # configures MicroK8s containerd at the paths below.
 #

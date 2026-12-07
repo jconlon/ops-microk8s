@@ -1,0 +1,102 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: kured-sentinel
+spec:
+  description: kured runs on every node, its reboot sentinel command carries all three reboot conditions (flag file, newer kernel #133, loaded vs on-disk NVIDIA module #171) with the fail-safe guards, and Prometheus has loaded the kured alerts (KuredRebootStuck, KuredRebootLoop)
+  concurrent: false
+  timeouts:
+    assert: 2m
+  steps:
+  - name: kured-daemonset-ready
+    try:
+    - assert:
+        resource:
+          apiVersion: apps/v1
+          kind: DaemonSet
+          metadata:
+            name: kured
+            namespace: kube-system
+          status:
+            numberReady: 8
+            numberUnavailable: ~
+  - name: sentinel-command-has-all-conditions
+    description: >-
+      Static check of the rendered --reboot-sentinel-command argument (guards the
+      Helm/YAML/shlex quoting). It does not evaluate the command: its result on
+      whale depends on the live driver state. To dry-run it on a node, see
+      docs/plans/2026-12-06-kured-nvidia-mismatch.md.
+    try:
+      - script:
+          timeout: 30s
+          content: |
+            # go-template prints each arg raw, one per line (jsonpath would
+            # JSON-escape &, > and the double quotes).
+            ARG=$(kubectl get ds kured -n kube-system \
+              -o go-template='{{range .spec.template.spec.containers}}{{range .args}}{{.}}{{"\n"}}{{end}}{{end}}' \
+              | grep -F -- '--reboot-sentinel-command=')
+            [ -z "$ARG" ] && { echo "FAIL: --reboot-sentinel-command not set"; exit 1; }
+            FAIL=0
+            for NEEDLE in \
+              'test -e /var/run/reboot-required && exit 0' \
+              'linux-version list 2>/dev/null | linux-version sort | tail -n1' \
+              'cat /sys/module/nvidia/version 2>/dev/null' \
+              'test -n "$l" || exit 1' \
+              'modinfo -F version nvidia 2>/dev/null | head -n1' \
+              'test -n "$d" && test "$l" != "$d" && exit 0; exit 1'"'"; do
+              if printf '%s' "$ARG" | grep -qF -- "$NEEDLE"; then
+                echo "PASS: $NEEDLE"
+              else
+                echo "FAIL: missing: $NEEDLE"; FAIL=1
+              fi
+            done
+            exit $FAIL
+  - name: kured-alert-rules-loaded
+    description: >-
+      Prometheus has loaded the kured rule group with KuredRebootStuck and
+      KuredRebootLoop (#171), both healthy, and the KuredRebootLoop expression
+      evaluates (threshold lowered to >= 0, so every node returns a row).
+      Queries only; no alert is created.
+    try:
+      - script:
+          timeout: 4m
+          content: |
+            PROM=https://prometheus.verticon.com
+            check() {
+              curl -sfG --data-urlencode type=alert "$PROM/api/v1/rules" | python3 -c '
+            import json, sys
+            want = ["KuredRebootLoop", "KuredRebootStuck"]
+            groups = [g for g in json.load(sys.stdin)["data"]["groups"] if g["name"] == "kured"]
+            if not groups:
+                sys.exit("FAIL: rule group kured not loaded")
+            rules = {r["name"]: r for g in groups for r in g["rules"]}
+            failed = False
+            for n in want:
+                r = rules.get(n)
+                if r is None:
+                    print("FAIL " + n + ": not loaded"); failed = True
+                elif r.get("health") == "err":
+                    print("FAIL " + n + ": " + str(r.get("lastError"))); failed = True
+                else:
+                    print("PASS " + n + ": health=" + str(r.get("health")) + " state=" + str(r.get("state")))
+            sys.exit(1 if failed else 0)
+            '
+            }
+            OK=0
+            for TRY in 1 2 3 4 5 6; do
+              check && { OK=1; break; }
+              [ "$TRY" -lt 6 ] && { echo "retry $TRY/6 in 20s"; sleep 20; }
+            done
+            [ "$OK" = 1 ] || exit 1
+            # Copy of the KuredRebootLoop expression in
+            # kured-gitops/monitoring/kured-alerts.yaml with the threshold
+            # lowered; keep it in step with that file by hand.
+            curl -sfG --data-urlencode 'query=sum by (node) (changes(node_boot_time_seconds{job="node-exporter"}[3d])) >= 0' \
+              "$PROM/api/v1/query" | python3 -c '
+            import json, sys
+            d = json.load(sys.stdin)
+            assert d["status"] == "success", d
+            nodes = sorted(r["metric"].get("node", "") for r in d["data"]["result"])
+            print("boot-count nodes: " + " ".join(nodes))
+            sys.exit(0 if len(nodes) == 8 and "" not in nodes else "FAIL: expected 8 nodes with a node label")
+            '

@@ -18,11 +18,36 @@ configuration:
   # kured runs this via nsenter in the host mount namespace, shlex-split (no
   # shell, hence sh -c). Exit 0 = reboot, exit 1 = no reboot. If linux-version
   # yields nothing it exits 1 (fail safe, no reboot loop).
+  #
+  # Third condition (issue #171): reboot when the LOADED nvidia kernel module
+  # (/sys/module/nvidia/version) differs from the nvidia module ON DISK for the
+  # running kernel (modinfo -F version nvidia). unattended-upgrades upgrades
+  # the apt-managed host driver on whale (userspace libs + DKMS module), but a
+  # driver-only DKMS upgrade never creates reboot-required and the kernel does
+  # not change, so neither check above fires. Until a reboot loads the new
+  # module, every new GPU container fails with "nvml error: driver/library
+  # version mismatch" (vLLM was down on 2026-12-06 for this reason; the same
+  # upgrade also landed 2026-05-21, 2026-07-25, 2026-09-11 and 2026-12-04).
+  # Fail safe: no nvidia module loaded (every node but whale), modinfo
+  # missing/failing or an empty version all fall through to exit 1.
+  # This also covers a failed DKMS build: no nvidia.ko for the running kernel,
+  # so modinfo fails and there is no reboot. A reboot would not fix that case
+  # anyway (there is no module to load); it shows up only as GPU pods failing,
+  # with no alert.
+  # Reboot-loop check: whale's initramfs holds no nvidia.ko (lsinitramfs on
+  # 2026-12-06 listed only nvidia modprobe.d files and unrelated in-tree
+  # modules), so after a reboot the module loads from
+  # /lib/modules/<kernel>/updates/dkms, the same file modinfo reads, and the
+  # check returns 1. If a future initramfs ever carries an older nvidia.ko,
+  # this check would reboot whale every night; alert KuredRebootLoop
+  # (kured-gitops/monitoring/kured-alerts.yaml) catches that.
+  #
   # The chart only renders --reboot-sentinel-command when
   # useRebootSentinelHostPath is false, and inserts the value unquoted into
-  # YAML, so the command must not contain ": " or " #".
+  # YAML, so the command must not contain ": " or " #". shlex splits it, so
+  # the sh -c script must not contain a single quote.
   useRebootSentinelHostPath: false
-  rebootSentinelCommand: sh -c 'test -e /var/run/reboot-required && exit 0; k=$(linux-version list 2>/dev/null | linux-version sort | tail -n1); test -n "$k" && test "$k" != "$(uname -r)" && exit 0; exit 1'
+  rebootSentinelCommand: sh -c 'test -e /var/run/reboot-required && exit 0; k=$(linux-version list 2>/dev/null | linux-version sort | tail -n1); test -n "$k" && test "$k" != "$(uname -r)" && exit 0; l=$(cat /sys/module/nvidia/version 2>/dev/null); test -n "$l" || exit 1; d=$(modinfo -F version nvidia 2>/dev/null | head -n1); test -n "$d" && test "$l" != "$d" && exit 0; exit 1'
 
   # Grace period per pod in seconds (5 min is generous for Ceph OSD shutdown).
   # drainTimeout must be >> drainGracePeriod * number of pods to evict.
