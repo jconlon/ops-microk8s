@@ -36,7 +36,13 @@ Require an API key. The key comes from GSM, through teller, into a K8s Secret; i
   - `just test-suite kgateway`: PASS 1/1. `just test`: PASS 19/19. `just pods-unhealthy`: no unhealthy pods.
   - freshrss-streams `deploy/streams` 1/1 Ready, 0 restarts, image `36fab21`. `VLLM_API_KEY` set (checked by presence only). 0 "401/unauthorized" lines and 0 vLLM error lines in its log since 07:00 UTC.
   - Cleanups (approved 2026-12-06): NOT DONE. The Bash command to delete Secret `vllm/hf-token-secret` was denied by the auto-mode permission classifier. The Secret has one key, `token`, with an empty value, and no pod, Deployment, StatefulSet, Job or repo file references it. A read-only `du` of the Qwen model caches in the engine pod gave no output, so the cache size is not measured. Nothing was deleted. Both need a user decision.
-- [ ] user gate → release Phase 2 post-verify items: the cleanups above, `vllm/vllm-secrets` and `vllm/vllm-api-key` untouched.
+- [x] Cleanups done by the user, verified 2026-12-07 (see the note below). `vllm/vllm-secrets` and `vllm/vllm-api-key` untouched.
+
+### Cleanups (2026-12-07)
+- Deleted Secret `vllm/hf-token-secret`: created by hand, one key `token` with an empty value, referenced by no pod, Deployment, StatefulSet, Job, CronJob or repo file. Verified gone; `vllm-secrets` and `vllm-api-key` still present.
+- Deleted the unused non-AWQ model cache `/data/hub/models--Qwen--Qwen2.5-7B-Instruct` and its lock `/data/hub/.locks/models--Qwen--Qwen2.5-7B-Instruct` on PVC `vllm-qwen25-7b-storage-claim` (about 15G). The engine serves only `Qwen/Qwen2.5-7B-Instruct-AWQ`; `models--Qwen--Qwen2.5-7B-Instruct-AWQ` and its lock are kept.
+- Space: 30G available before; 44G available after (`df -h /data`, 5.3G used of 49G).
+- Afterwards: engine Ready, 0 restarts; router Ready (its 5 earlier restarts are unchanged); `just test-suite vllm` PASS 1/1; `just pods-unhealthy` reports no unhealthy pods.
 
 ## Researcher (2026-12-06, read-only)
 
