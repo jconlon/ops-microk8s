@@ -81,7 +81,8 @@ Steps 2 and 3 fail until the change is pushed and ArgoCD syncs.
 - [x] documenter — 2026-12-06, uncommitted (CLAUDE.md: kured entry and the `just test-suite` list gains `kured`; kured README; memory note; also `docs/kured.html`, `docs/notifications.html`, `scripts/cluster.nu` comment, gpu-operator values comment)
 - [x] coder round 3 — 2026-12-06, uncommitted: `KuredRebootStuck` expression fixed (per-node, 15m bridge), comment/doc wording (series merge, clock step, `for` timer), lock-removal command in the runbook, 3d-tail note in the `KuredRebootLoop` description, clock-step follow-up below
 - [x] reviewer + auditor (round 3) — skipped, 2026-12-06: the round-3 changes are non-blocking comment, runbook and alert-expression fixes, verified live by the coder
-- [ ] release (commit, push, ArgoCD `kured` Synced/Healthy, `just test-suite kured` passes all 3 steps, `kured_reboot_required{node="whale"}` = 1 while the mismatch lasts, `KuredRebootLoop` loaded; `max by (node) (max_over_time(kured_reboot_required[15m])) >= 0` returns 8 rows)
+- [x] release Phase 1 (commit) — `c308b5a` (local, not pushed)
+- [ ] release Phase 2 (push, ArgoCD `kured` Synced/Healthy, `just test-suite kured` passes all 3 steps, `kured_reboot_required{node="whale"}` = 1 while the mismatch lasts, `KuredRebootLoop` loaded; `max by (node) (max_over_time(kured_reboot_required[15m])) >= 0` returns 8 rows)
 - [ ] follow-up after whale's next reboot: `changes(node_boot_time_seconds{node="whale"}[1d])` = 1 (2 means a clock step double-counts; switch to `sum by (node) (resets((node_time_seconds - node_boot_time_seconds)[3d:5m]))`, see Notes)
 
 ## Notes
