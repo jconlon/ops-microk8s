@@ -290,10 +290,41 @@ Static files on mullet's local disk (no Kubernetes involved at all)
   backends that require a login); registry and s3 <code>1h</code>; prometheus <code>5m</code> (no auth); vllm
   <code>10m</code> (API key required since <a href="https://github.com/jconlon/ops-microk8s/issues/167">#167</a>; the finite bound limits a leaked key or a runaway client).
   <code>backendRequest</code> stays unset, because kgateway prefers it over <code>request</code>. Envoy's 5 min stream
-  idle timeout still applies on every route, so a quiet SSE tab reconnects every 5 min. Websocket upgrades are
-  currently rejected with 403 on every host (<a href="https://github.com/jconlon/ops-microk8s/issues/166">#166</a>).
+  idle timeout still applies on every route, so a quiet SSE tab reconnects every 5 min.
   <code>just test-suite kgateway</code> checks the timeout values.
 </p>
+<p>
+  <strong>Websocket upgrades (<a href="https://github.com/jconlon/ops-microk8s/issues/166">#166</a>).</strong>
+  A <code>ListenerPolicy</code>, <code>kgateway-system/cluster-gateway-listeners</code>
+  (<code>kgateway-gitops/resources/listenerpolicy-websocket.yaml</code>), sets
+  <code>httpSettings.upgradeConfig.enabledUpgrades: [websocket]</code> on every listener of
+  <code>cluster-gateway</code>. It is gateway-wide because kgateway v2.3.5 has no per-route switch; do not use the
+  deprecated <code>HTTPListenerPolicy</code>. The route timeout does not cut an upgraded stream (Envoy arms it only once
+  the request is complete, which an upgraded stream never is), so no route needed a timeout change; the 5 min stream
+  idle timeout still applies. v2.3.5 has no websocket over HTTP/2 (RFC 8441), so browsers open a separate HTTP/1.1
+  connection for the socket. This makes Grafana Live, Loki live tail (<code>logcli --tail</code> and Grafana Explore
+  Live), Hasura subscriptions (the admin secret is still required in <code>connection_init</code>) and Jellyfin's
+  socket work through the gateway. <code>just test-suite kgateway</code> checks that a Grafana Live handshake returns
+  101, that an upgraded Loki tail survives 20 s on a route that keeps the 15 s default, and that vLLM and Kafka UI do
+  not return 101 without auth.
+</p>
+<p>
+  <strong>Prometheus write-method deny (<a href="https://github.com/jconlon/ops-microk8s/issues/166">#166</a>).</strong>
+  <code>prometheus.verticon.com</code> has no auth and Prometheus runs with <code>--web.enable-lifecycle</code>. The
+  route's <code>deny-write</code> rule answers every POST and PUT with <strong>403</strong> from the gateway, through an
+  <code>ExtensionRef</code> to the <code>DirectResponse</code> <code>monitoring/prometheus-deny-write</code>; the
+  <code>api-post</code> rule still sends POST under <code>/api/v1</code> (queries) to Prometheus. GET is unchanged. This
+  blocks <code>/-/quit</code> and <code>/-/reload</code> in every path encoding: a path-only block would be bypassed by
+  <code>/-%2Fquit</code>, because Envoy keeps <code>%2F</code> and Go decodes it. Prometheus' config-reloader calls
+  <code>/-/reload</code> on localhost inside the pod and is unaffected. Precondition: the admin API and the remote-write
+  and OTLP receivers stay off; <code>just test-suite kgateway</code> checks the pod args, the two rules, the
+  DirectResponse, POST <code>/-/healthy</code> → 403 and POST <code>/api/v1/query</code> → 200.
+</p>
+<div class="callout callout-warn">
+  <strong>Accepted risks (#166).</strong> Anyone on the LAN can hold Loki's tail slots (default 10, up to 1h each) or
+  Grafana Live connections, which can starve live tailing for everyone else. Creating, changing or deleting the
+  <code>ListenerPolicy</code> drains every gateway connection once (up to 10 min), so deploy such changes at a quiet time.
+</div>
 <p>
   <strong>cert-manager</strong> (<code>cert-manager</code> namespace) issues the certificates: a
   <code>ClusterIssuer</code> (<code>letsencrypt-http01</code> — name predates the DNS-01 correction,
@@ -332,6 +363,8 @@ Static files on mullet's local disk (no Kubernetes involved at all)
   <tbody>
     <tr><td>Gateway</td><td><code>kubectl get gateway -n kgateway-system</code></td></tr>
     <tr><td>Routes</td><td><code>kubectl get httproute -A</code></td></tr>
+    <tr><td>Websocket ListenerPolicy</td><td><code>kubectl get listenerpolicy cluster-gateway-listeners -n kgateway-system</code></td></tr>
+    <tr><td>Prometheus deny (DirectResponse)</td><td><code>kubectl get directresponse prometheus-deny-write -n monitoring</code></td></tr>
     <tr><td>Certificates</td><td><code>kubectl get certificate -n kgateway-system</code></td></tr>
     <tr><td>ClusterIssuer</td><td><code>kubectl get clusterissuer letsencrypt-http01</code></td></tr>
     <tr><td>Gateway manifests (git)</td><td><code>kgateway-gitops/resources/</code></td></tr>

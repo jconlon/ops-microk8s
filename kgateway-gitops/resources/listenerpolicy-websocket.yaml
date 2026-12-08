@@ -1,0 +1,37 @@
+# Issue #166: enable websocket upgrades on every listener of cluster-gateway.
+# Without upgrade_configs on the HTTP connection manager, Envoy answered every
+# websocket handshake with 403 and an empty body (counter
+# http.http.downstream_rq_ws_on_non_ws_route), which broke Grafana Live, Loki
+# live tail, Hasura subscriptions and the Jellyfin client socket.
+#
+# - Gateway-wide on purpose: kgateway v2.3.5 has no per-route switch
+#   (TrafficPolicy has no upgrade field, and upgradeConfig only takes a list
+#   of names, so "off at the listener, on per route" cannot be expressed).
+# - `default` (not `perPort`) also covers port 80. Harmless: every port-80
+#   request matches the catch-all redirect route and gets a 301 (#154).
+# - The route timeout (`rules[].timeouts.request`, #149/#158) does not cut an
+#   upgraded stream: Envoy arms it only once the downstream request is
+#   complete, which an upgraded stream never is (Envoy FAQ, timeouts). So no
+#   HTTPRoute timeout changes were needed; `just test-suite kgateway` proves
+#   it on Loki, which keeps the 15 s default.
+# - Envoy's 5 min stream idle timeout still applies: a socket with no frames
+#   in either direction for 5 min is closed and the client reconnects.
+# - No WebSocket over HTTP/2 (RFC 8441, extended CONNECT) in v2.3.5: the CRD
+#   has no http2ProtocolOptions.allowConnect, so browsers fall back to a
+#   separate HTTP/1.1 connection for the socket.
+# - Do not use the deprecated HTTPListenerPolicy kind.
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: ListenerPolicy
+metadata:
+  name: cluster-gateway-listeners
+  namespace: kgateway-system
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: cluster-gateway
+  default:
+    httpSettings:
+      upgradeConfig:
+        enabledUpgrades:
+          - websocket

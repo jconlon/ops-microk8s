@@ -42,3 +42,55 @@ spec:
       # prefers it over request when both are set (no retry).
       timeouts:
         request: "5m"
+    # Issue #166: method-based default-deny for writes. Prometheus runs with
+    # --web.enable-lifecycle, and this route has no auth, so POST/PUT to
+    # /-/quit or /-/reload would stop or reload Prometheus for anyone on the
+    # LAN. A path-only block on /-/quit is bypassable: Envoy keeps %2F
+    # unchanged and Go decodes it, so /-%2Fquit reaches the quit handler.
+    # Instead every POST and PUT is refused except POST under /api/v1 (query,
+    # query_range, series, labels: what the UI and `ops` send). Gateway API
+    # precedence: the longer /api/v1 prefix wins over /, and a method match
+    # wins over the method-less GET rule above. The admin API
+    # (--web.enable-admin-api) and the remote-write receiver are off, so
+    # nothing under /api/v1 writes. config-reloader calls /-/reload on
+    # localhost inside the pod and never passes through the gateway.
+    - name: api-post
+      matches:
+        - path:
+            type: PathPrefix
+            value: "/api/v1"
+          method: POST
+      backendRefs:
+        - name: prometheus-kube-prometheus-prometheus
+          port: 80
+          kind: Service
+          group: ""
+          weight: 1
+      filters:
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            set:
+              - name: Strict-Transport-Security
+                value: "max-age=31536000"
+      timeouts:
+        request: "5m"
+    # Every other POST or PUT gets 403 from the gateway (DirectResponse in
+    # prometheus-deny-directresponse.yaml). A DirectResponse cannot share a
+    # rule with backendRefs (that gives a 500). No HSTS filter here: not
+    # verified next to an ExtensionRef, and the HSTS test probes GET /.
+    - name: deny-write
+      matches:
+        - path:
+            type: PathPrefix
+            value: "/"
+          method: POST
+        - path:
+            type: PathPrefix
+            value: "/"
+          method: PUT
+      filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: gateway.kgateway.dev
+            kind: DirectResponse
+            name: prometheus-deny-write

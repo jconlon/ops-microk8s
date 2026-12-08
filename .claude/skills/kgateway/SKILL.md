@@ -65,10 +65,25 @@ specific topology.
   `timeouts.streamIdle` to change it). Check a live route with
   `curl -sN --max-time 20 …`: exit 28 = OK, 92/18 = cut; a slow non-streamed
   reply shows up as `504` with curl exit 0 (add `-w '%{http_code}'`).
-- **Websocket upgrades are disabled** on `cluster-gateway` (no
-  `upgrade_configs`): any `Upgrade: websocket` request gets an Envoy `403` with
-  an empty body. Enabling them needs a `ListenerPolicy`
-  (`httpSettings.upgradeConfig.enabledUpgrades: [websocket]`) — tracked in #166.
+- **Websocket upgrades are enabled gateway-wide** (#166) by ListenerPolicy
+  `kgateway-system/cluster-gateway-listeners`
+  (`kgateway-gitops/resources/listenerpolicy-websocket.yaml`,
+  `default.httpSettings.upgradeConfig.enabledUpgrades: [websocket]`). v2.3.5
+  has no per-route switch, and `HTTPListenerPolicy` is deprecated. Before it,
+  every handshake got an Envoy `403` with an empty body. The route timeout
+  (`timeouts.request`) does not cut an upgraded stream (Envoy arms it only once
+  the request is complete), but the 5 min stream idle timeout does apply. No
+  websocket over HTTP/2 (RFC 8441) in v2.3.5: probe with `curl --http1.1`.
+  Changing the ListenerPolicy drains every gateway connection once.
+- **Envoy keeps `%2F` in paths unchanged** (it normalizes `%2D`, dot segments
+  and `//`, but `path_with_escaped_slashes_action` is unset and not exposed in
+  v2.3.5), and Go backends decode it: `/-%2Fquit` reaches Prometheus' quit
+  handler. A path-based deny rule can therefore be bypassed; prefer
+  method-based rules (see `deny-write` in `prometheus-httproute.yaml`, #166).
+- **DirectResponse** (`gateway.kgateway.dev/v1alpha1`, a fixed status and body
+  from the gateway) must live in the route's namespace, is referenced only
+  through an `ExtensionRef` filter, and cannot share a rule with
+  `backendRefs` (that gives a 500 and a route error).
 - This machine's local resolver caches the old A record for its TTL right
   after a Cloudflare DNS change (up to ~1-2 min) — check with `dig @1.1.1.1`
   for the real, current answer before concluding something's broken.
@@ -118,8 +133,8 @@ spec:
 
 ## Advanced kgateway features (for context, not yet used in this cluster)
 
-AI Gateway (LLM-aware rate limiting/access control), gRPC and WebSocket
-support, experimental `TCPRoute`/`TLSRoute` for non-HTTP protocols, and richer
+AI Gateway (LLM-aware rate limiting/access control), gRPC support
+(WebSocket upgrades are in use since #166, see the gotcha above), experimental `TCPRoute`/`TLSRoute` for non-HTTP protocols, and richer
 authN/authZ policies than base Gateway API provides. Useful background if a
 future service needs one of these — none of this cluster's current
 `HTTPRoute`s use them.

@@ -135,6 +135,76 @@ spec:
               RC=$?
               [ "$RC" = "28" ] || { echo "Expected curl exit 28 (stream held 20 s), got exit $RC, HTTP $STATUS (exit 18/92 = reset by the 15 s route timeout; exit 0 + 504 = route timeout on a non-streamed reply; exit 0 + 503 = Prometheus subscriber cap)"; exit 1; }
               echo "Prometheus SSE survived 20 s through the Gateway"
+    - name: prometheus-write-methods-denied
+      # Issue #166: every POST/PUT outside POST /api/v1 gets 403 from the
+      # gateway (DirectResponse prometheus-deny-write), so /-/quit and
+      # /-/reload cannot be triggered, under any encoding. NEVER send POST or
+      # PUT to /-/quit or /-/reload here: the behavioural probe uses the
+      # side-effect-free /-/healthy, which the same rule covers.
+      try:
+        - script:
+            timeout: 60s
+            content: |
+              FAIL=0
+              ROUTE=$(kubectl get httproute prometheus -n monitoring -o json) || exit 1
+              DENY=$(echo "$ROUTE" | jq -r '[.spec.rules[]
+                | select(.name == "deny-write")
+                | select((.backendRefs // []) | length == 0)
+                | select([.matches[] | select(.path.type == "PathPrefix" and .path.value == "/") | .method] | sort == ["POST","PUT"])
+                | select(any(.filters[]?; .type == "ExtensionRef"
+                    and .extensionRef.group == "gateway.kgateway.dev"
+                    and .extensionRef.kind == "DirectResponse"
+                    and .extensionRef.name == "prometheus-deny-write"))] | length')
+              [ "$DENY" = "1" ] && echo "ok   deny-write rule: POST+PUT on / -> DirectResponse prometheus-deny-write" \
+                || { echo "FAIL deny-write rule missing or wrong"; FAIL=1; }
+              API=$(echo "$ROUTE" | jq -r '[.spec.rules[] | select(.name == "api-post")
+                | select(.matches == [{"method":"POST","path":{"type":"PathPrefix","value":"/api/v1"}}])
+                | select(.backendRefs[0].name == "prometheus-kube-prometheus-prometheus")] | length')
+              [ "$API" = "1" ] && echo "ok   api-post rule: POST /api/v1 -> Prometheus" \
+                || { echo "FAIL api-post rule missing or wrong"; FAIL=1; }
+              for C in Accepted ResolvedRefs; do
+                S=$(echo "$ROUTE" | jq -r --arg c "$C" '[.status.parents[]?.conditions[]? | select(.type == $c) | .status] | if length == 0 then "missing" elif all(. == "True") then "True" else "False" end')
+                [ "$S" = "True" ] && echo "ok   route condition $C=True" \
+                  || { echo "FAIL route condition $C=$S"; FAIL=1; }
+              done
+              # Precondition (audit 1): api-post lets every POST under /api/v1
+              # through with no auth. That is read-only only while the admin
+              # API and the remote-write / OTLP receivers are off.
+              ARGS=$(kubectl get pods -n monitoring \
+                -l app.kubernetes.io/name=prometheus,operator.prometheus.io/name=prometheus-kube-prometheus-prometheus \
+                -o json | jq -r '.items[].spec.containers[] | select(.name == "prometheus") | .args[]') || exit 1
+              if [ -z "$ARGS" ]; then
+                echo "FAIL no Prometheus pod/args found in monitoring (labels app.kubernetes.io/name=prometheus, operator.prometheus.io/name=prometheus-kube-prometheus-prometheus)"; FAIL=1
+              else
+                for FLAG in --web.enable-admin-api --web.enable-remote-write-receiver --web.enable-otlp-receiver; do
+                  if echo "$ARGS" | grep -q -- "^$FLAG"; then
+                    echo "FAIL Prometheus runs with $FLAG: rule api-post would expose its write API (TSDB delete/snapshot or metric injection) under /api/v1 to the LAN without auth. Add auth or narrow api-post before enabling it"; FAIL=1
+                  else
+                    echo "ok   Prometheus args: no $FLAG"
+                  fi
+                done
+              fi
+              DR=$(kubectl get directresponse prometheus-deny-write -n monitoring -o jsonpath='{.spec.status}')
+              [ "$DR" = "403" ] && echo "ok   DirectResponse prometheus-deny-write status 403" \
+                || { echo "FAIL DirectResponse prometheus-deny-write status '$DR'"; FAIL=1; }
+              # Safe behavioural probes (no lifecycle path is ever POSTed):
+              GOT=$(curl -s -o /dev/null -m10 -w '%{http_code}' -X POST -d '' \
+                --resolve prometheus.verticon.com:443:192.168.0.224 \
+                https://prometheus.verticon.com/-/healthy)
+              [ "$GOT" = "403" ] && echo "ok   POST /-/healthy: 403 from the gateway" \
+                || { echo "FAIL POST /-/healthy: expected 403, got $GOT (405 or 200 = Prometheus answered: deny rule not live)"; FAIL=1; }
+              GOT=$(curl -s -o /dev/null -m10 -w '%{http_code}' --data-urlencode 'query=up' \
+                --resolve prometheus.verticon.com:443:192.168.0.224 \
+                https://prometheus.verticon.com/api/v1/query)
+              [ "$GOT" = "200" ] && echo "ok   POST /api/v1/query: 200 (queries still pass)" \
+                || { echo "FAIL POST /api/v1/query: expected 200, got $GOT"; FAIL=1; }
+              # GET never triggers the action; 405 proves GETs still reach Prometheus.
+              GOT=$(curl -s -o /dev/null -m10 -w '%{http_code}' \
+                --resolve prometheus.verticon.com:443:192.168.0.224 \
+                https://prometheus.verticon.com/-/quit)
+              [ "$GOT" = "405" ] && echo "ok   GET /-/quit: 405 from Prometheus" \
+                || { echo "FAIL GET /-/quit: expected 405, got $GOT"; FAIL=1; }
+              exit $FAIL
     - name: alertmanager-certificate-ready
       try:
         - assert:
@@ -801,6 +871,91 @@ spec:
                   echo "ok   $HOST: $HSTS"
                 else
                   echo "FAIL $HOST: HSTS max-age=31536000 missing, got '$HSTS'"; FAIL=1
+                fi
+              done
+              exit $FAIL
+    # --- Websocket upgrades (issue #166) ---
+    # ListenerPolicy cluster-gateway-listeners enables websocket upgrades on
+    # every listener. Before it, Envoy answered every handshake with 403.
+    # --http1.1 is required: the HTTPS listeners offer h2 via ALPN, and
+    # kgateway v2.3.5 has no websocket over HTTP/2 (RFC 8441). After a 101,
+    # curl just holds the connection, so it ends with exit 28 at --max-time.
+    - name: websocket-upgrade-grafana-live
+      # Grafana Live needs no credentials (anonymous Viewer), and Grafana
+      # checks Origin against Host: a mismatch gives 400, not 101.
+      try:
+        - script:
+            timeout: 30s
+            content: |
+              # Random 16-byte nonce, base64 (RFC 6455 Sec-WebSocket-Key).
+              WSKEY=$(head -c 16 /dev/urandom | base64)
+              STATUS=$(curl -s --http1.1 -o /dev/null -w '%{http_code}' --max-time 5 \
+                --resolve grafana.verticon.com:443:192.168.0.224 \
+                -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
+                -H "Sec-WebSocket-Key: $WSKEY" -H 'Sec-WebSocket-Version: 13' \
+                -H 'Origin: https://grafana.verticon.com' \
+                https://grafana.verticon.com/api/live/ws)
+              [ "$STATUS" = "101" ] || { echo "Expected 101, got: $STATUS (403 = upgrades not enabled on the gateway; 400 = Origin/Host mismatch)"; exit 1; }
+              echo "Grafana Live websocket upgraded through the Gateway: $STATUS"
+    - name: websocket-loki-tail-survives-15s
+      # Loki's route keeps Envoy's 15 s default route timeout. The upgraded
+      # tail socket must outlive it (the route timeout never arms on an
+      # upgraded stream): HTTP 101 and curl's own --max-time (exit 28), not a
+      # reset (18/52/56). The query parameter is required (400 without it).
+      try:
+        - script:
+            timeout: 40s
+            content: |
+              # Random 16-byte nonce, base64 (RFC 6455 Sec-WebSocket-Key).
+              WSKEY=$(head -c 16 /dev/urandom | base64)
+              OUT=$(curl -s --http1.1 -o /dev/null -w '%{http_code} %{time_total}' --max-time 20 \
+                --resolve loki.verticon.com:443:192.168.0.224 \
+                -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
+                -H "Sec-WebSocket-Key: $WSKEY" -H 'Sec-WebSocket-Version: 13' \
+                'https://loki.verticon.com/loki/api/v1/tail?query=%7Bjob%3D%22syslog%22%7D')
+              RC=$?
+              STATUS=${OUT%% *}
+              TIME=${OUT#* }
+              echo "Loki tail: HTTP $STATUS, curl exit $RC, after ${TIME}s"
+              [ "$STATUS" = "101" ] || { echo "Expected HTTP 101, got: $STATUS (curl exit $RC; 403 = upgrades not enabled on the gateway)"; exit 1; }
+              if [ "$RC" != "28" ]; then
+                # Whole seconds, so the shell can compare (time_total is fractional).
+                SECS=${TIME%%.*}
+                if [ "$SECS" -ge 14 ] && [ "$SECS" -le 16 ]; then
+                  echo "FAIL: socket closed after ${TIME}s (exit $RC), about 15 s: the gateway's 15 s route timeout cut the upgraded stream"
+                else
+                  echo "FAIL: socket closed after ${TIME}s (exit $RC), not at about 15 s: the backend closed it (e.g. Loki's tail limit max_concurrent_tail_requests, or a querier/ingester error), not the gateway"
+                fi
+                exit 1
+              fi
+              echo "Loki tail websocket upgraded and held 20 s through the Gateway"
+    - name: websocket-upgrade-denied-without-auth
+      # Issue #166 (audit 4): upgrades are enabled gateway-wide, so check that
+      # no backend without its own websocket auth answers 101 to an
+      # unauthenticated handshake: vLLM (engine has /v1/realtime; the router
+      # is not known to proxy websockets) and Kafka UI (no auth on the route).
+      # Any status except 101 passes (401/403/404/400 expected).
+      try:
+        - script:
+            timeout: 60s
+            content: |
+              FAIL=0
+              for URL in \
+                https://vllm.verticon.com/v1/realtime \
+                https://vllm.verticon.com/v1/chat/completions \
+                https://kafka.verticon.com/; do
+                HOST=$(echo "$URL" | cut -d/ -f3)
+                # Random 16-byte nonce, base64 (RFC 6455 Sec-WebSocket-Key).
+                WSKEY=$(head -c 16 /dev/urandom | base64)
+                STATUS=$(curl -s --http1.1 -o /dev/null -w '%{http_code}' --max-time 5 \
+                  --resolve "$HOST:443:192.168.0.224" \
+                  -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
+                  -H "Sec-WebSocket-Key: $WSKEY" -H 'Sec-WebSocket-Version: 13' \
+                  "$URL")
+                if [ "$STATUS" = "101" ]; then
+                  echo "FAIL $URL: 101 without auth (unauthenticated websocket exposed through the gateway)"; FAIL=1
+                else
+                  echo "ok   $URL: $STATUS (not upgraded)"
                 fi
               done
               exit $FAIL

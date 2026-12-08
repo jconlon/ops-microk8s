@@ -1,0 +1,15 @@
+# Issue #166: the gateway's answer to write methods on prometheus.verticon.com
+# outside /api/v1 (see the deny-write rule in prometheus-httproute.yaml).
+# Prometheus runs with --web.enable-lifecycle (the operator's config-reloader
+# needs it, on localhost inside the pod), so POST/PUT /-/quit and /-/reload
+# would stop or reload Prometheus for anyone on the LAN.
+# A DirectResponse must live in the route's namespace and is referenced only
+# through an ExtensionRef filter on a rule with no backendRefs.
+apiVersion: gateway.kgateway.dev/v1alpha1
+kind: DirectResponse
+metadata:
+  name: prometheus-deny-write
+  namespace: monitoring
+spec:
+  status: 403
+  body: "Forbidden: write methods are not allowed through the gateway\n"
