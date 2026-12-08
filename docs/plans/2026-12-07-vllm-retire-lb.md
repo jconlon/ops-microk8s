@@ -80,5 +80,12 @@ The vLLM router Service `vllm/vllm-router-service` stops being a MetalLB LoadBal
   - Kafka Streams `REBALANCING -> RUNNING` at 23:57:54Z. The first `just test-streams` run failed at 18 s after pod start (a startup race, not a config fault); the re-run passed 1/1.
   - Router: `10.1.1.139 POST /v1/chat/completions 200 OK` at about 00:00:00Z. Zero `10.1.93.0` chat requests since the cutover.
   - Streams: `Summary complete` at 00:00:45Z (tokens=2874, quality=full_article, bullets=5). A warning at 00:00:00Z reports the article was truncated (15310 chars, limit 12000); that is expected behaviour.
-- [ ] Phase 3: ops-microk8s commit + push; `just test-suite vllm` and `just test-suite kgateway` pass; `.218` released
+- [x] Phase 3: ops-microk8s commit + push; `just test-suite vllm` and `just test-suite kgateway` pass; `.218` released. Verified 2026-12-08 (UTC), pushed `0bb2719..b793635` by the user:
+  - ArgoCD `vllm` Synced/Healthy at `b793635` (Automated prune+selfHeal; the sync finished 00:24:38Z; no conditions). The first check, before the sync finished, showed OutOfSync.
+  - `vllm/vllm-router-service`: type ClusterIP, clusterIP `10.152.183.85` (unchanged), no `status.loadBalancer.ingress`, no nodePort, no MetalLB annotation. Ports 80 and 9000.
+  - No pod restarts or renames: router `vllm-deployment-router-5695dfd4fd-rwdml` (5 restarts, unchanged), engine `vllm-qwen25-7b-deployment-vllm-7bbdf54d59-z8jp5` (0 restarts, unchanged). Both Ready.
+  - `.218` released: no Service in the cluster holds 192.168.0.218; `curl http://192.168.0.218/health` fails to connect (curl exit 7).
+  - `just test-suite vllm`: PASS 1/1, including the new `router-service-cluster-ip` step. `just test-suite kgateway`: PASS 1/1. `just test`: PASS 19/19. `just pods-unhealthy`: none.
+  - freshrss `just test-streams`: PASS 1/1. Streams pod `streams-8446bb5dc5-6xfj2` (10.1.1.139): Ready, 0 restarts, 0 ERROR lines and 0 401/connection failures since 23:57Z. No chat request from the streams pod since the push (no new entries were processed in that window, so none was expected).
+  - Router chat requests since the push came from the test suites: `10.1.93.0` (mullet, the suite's direct calls, including the expected 401s) and `10.1.201.209` (the kgateway proxy, the suite's gateway calls). Nothing from unknown sources.
 - [x] docs (documenter); #157 note
