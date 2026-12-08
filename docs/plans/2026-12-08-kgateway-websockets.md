@@ -81,3 +81,4 @@ Revert the commit and push. Deleting the ListenerPolicy triggers the same 17-cha
 
 ## Status
 - 2026-12-08: research done; coder change made (uncommitted), dry-runs pass, lint clean. Review and audit: nothing blocking; round 2 fixes applied (Loki test timing, precondition guard, negative websocket probes, plan records). Awaiting release.
+- [x] release Phase 1 (commit only, not pushed): `76e4c14` feat (ListenerPolicy websocket upgrades, Prometheus POST/PUT deny except POST /api/v1, tests, docs). Affected ArgoCD app: `kgateway-resources` (on push). Phase 2 (push, sync, verify, Prometheus write-method checks, Envoy HCM baseline compare) is open.
