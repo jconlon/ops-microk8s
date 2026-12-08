@@ -74,6 +74,11 @@ The vLLM router Service `vllm/vllm-router-service` stops being a MetalLB LoadBal
 - [x] review (round 2 fixes applied; no blocking items)
 - [x] release Phase 1 (commit only, 2026-12-07, not pushed): freshrss `ac3df7a` (master), ops-microk8s `341b62e` (main)
 - [ ] Phase 1 push: freshrss `ac3df7a` push first (user gate); ArgoCD synced; streams pod rolled
-- [ ] Phase 2: verify router logs show the streams pod IP and 200s
+- [x] Phase 2: verify router logs show the streams pod IP and 200s. Gate passed 2026-12-08 (UTC):
+  - ArgoCD `freshrss-streams` Synced/Healthy at freshrss `ac3df7a`.
+  - Streams pod `streams-8446bb5dc5-6xfj2` (IP 10.1.1.139, node whale): Running, Ready, 0 restarts. `VLLM_BASE_URL` = `http://vllm-router-service.vllm.svc.cluster.local`. `VLLM_API_KEY` set (presence only).
+  - Kafka Streams `REBALANCING -> RUNNING` at 23:57:54Z. The first `just test-streams` run failed at 18 s after pod start (a startup race, not a config fault); the re-run passed 1/1.
+  - Router: `10.1.1.139 POST /v1/chat/completions 200 OK` at about 00:00:00Z. Zero `10.1.93.0` chat requests since the cutover.
+  - Streams: `Summary complete` at 00:00:45Z (tokens=2874, quality=full_article, bullets=5). A warning at 00:00:00Z reports the article was truncated (15310 chars, limit 12000); that is expected behaviour.
 - [ ] Phase 3: ops-microk8s commit + push; `just test-suite vllm` and `just test-suite kgateway` pass; `.218` released
 - [x] docs (documenter); #157 note
