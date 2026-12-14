@@ -272,17 +272,66 @@ notify-send was chosen instead because:</p>
       <td><span class="badge badge-red">critical</span></td>
       <td><code>monitoring/rules/mullet-disk-alerts.yaml</code> — issue #77</td>
     </tr>
+    <tr>
+      <td><code>KgatewayWebsocketUpgradeRejected</code></td>
+      <td>The gateway refused any websocket upgrade in the last 30 min (one is enough): the websocket ListenerPolicy no longer applies</td>
+      <td><span class="badge badge-yellow">warning</span></td>
+      <td><code>monitoring/rules/kgateway-alerts.yaml</code> — <a href="https://github.com/jconlon/ops-microk8s/issues/173">#173</a>, see also <a href="networking.html">networking.html</a></td>
+    </tr>
+    <tr>
+      <td><code>KgatewayProxyMetricsAbsent</code></td>
+      <td>No kgateway Envoy proxy metrics in Prometheus for 30 min</td>
+      <td><span class="badge badge-yellow">warning</span></td>
+      <td><code>monitoring/rules/kgateway-alerts.yaml</code> — <a href="https://github.com/jconlon/ops-microk8s/issues/173">#173</a></td>
+    </tr>
+    <tr>
+      <td><code>CertificateExpiringSoon</code></td>
+      <td>A cert-manager Certificate expires in under 14 days (and at least 3), for 1h: renewal is failing</td>
+      <td><span class="badge badge-yellow">warning</span></td>
+      <td><code>monitoring/rules/cert-manager-alerts.yaml</code> — <a href="https://github.com/jconlon/ops-microk8s/issues/159">#159</a></td>
+    </tr>
+    <tr>
+      <td><code>CertificateExpiryCritical</code></td>
+      <td>A Certificate expires in under 3 days, for 10 min — with HSTS, expiry locks browsers out with no click-through</td>
+      <td><span class="badge badge-red">critical</span></td>
+      <td><code>monitoring/rules/cert-manager-alerts.yaml</code> — <a href="https://github.com/jconlon/ops-microk8s/issues/159">#159</a></td>
+    </tr>
+    <tr>
+      <td><code>CertificateExpired</code></td>
+      <td>A Certificate has expired (for 1 min)</td>
+      <td><span class="badge badge-red">critical</span></td>
+      <td><code>monitoring/rules/cert-manager-alerts.yaml</code> — <a href="https://github.com/jconlon/ops-microk8s/issues/159">#159</a></td>
+    </tr>
+    <tr>
+      <td><code>CertificateRenewalOverdue</code></td>
+      <td>A Certificate is over 2 days past its renewal time, for 1h — catches a failed renewal while Ready stays True</td>
+      <td><span class="badge badge-yellow">warning</span></td>
+      <td><code>monitoring/rules/cert-manager-alerts.yaml</code> — <a href="https://github.com/jconlon/ops-microk8s/issues/159">#159</a></td>
+    </tr>
+    <tr>
+      <td><code>CertificateNotReady</code></td>
+      <td>A Certificate's Ready condition has not been True for 1h</td>
+      <td><span class="badge badge-red">critical</span></td>
+      <td><code>monitoring/rules/cert-manager-alerts.yaml</code> — <a href="https://github.com/jconlon/ops-microk8s/issues/159">#159</a></td>
+    </tr>
+    <tr>
+      <td><code>CertManagerCertificateMetricsAbsent</code></td>
+      <td>No cert-manager Certificate metrics in Prometheus for 30 min</td>
+      <td><span class="badge badge-yellow">warning</span></td>
+      <td><code>monitoring/rules/cert-manager-alerts.yaml</code> — <a href="https://github.com/jconlon/ops-microk8s/issues/159">#159</a></td>
+    </tr>
   </tbody>
 </table>
-<p style="font-size:0.85rem; color:var(--muted);">Both are picked up automatically — the notify script
-doesn't need per-alert configuration, it reacts to anything Alertmanager reports as active (minus
-<code>Watchdog</code>).</p>
+<p style="font-size:0.85rem; color:var(--muted);">Every PrometheusRule in <code>monitoring/rules/</code>
+(ArgoCD app <code>cluster-rules</code>), plus the kured rules in <code>kured-gitops/monitoring/</code>, is
+picked up automatically — the notify script doesn't need per-alert configuration, it reacts to anything
+Alertmanager reports as active (minus <code>Watchdog</code>).</p>
 
 <h2 id="limitations">Known Limitations</h2>
 <ul>
   <li><strong>Desktop-session only.</strong> No reach while away from mullet or logged out — see the callout above.</li>
   <li><strong>Not end-to-end fire-tested.</strong> <code>KuredRebootStuck</code> is confirmed loaded and healthy in Prometheus, and the notify pipeline is confirmed working (tested with a synthetic tracked-alert resolve), but no <em>real</em> alert has fired through the whole chain yet. Worth confirming next time any cluster alert genuinely fires.</li>
-  <li><strong>5-minute polling</strong> means up to a 5-minute delay between an alert going active/resolving and the notification appearing — acceptable for the current alert set, which all use <code>for:</code> windows measured in hours.</li>
+  <li><strong>5-minute polling</strong> means up to a 5-minute delay between an alert going active/resolving and the notification appearing — acceptable for the current alert set, whose <code>for:</code> windows run from 1 minute to 48 hours and none of which needs a response within minutes. It matters most for the short-window alerts (<code>CertificateExpired</code> 1 min, <code>KgatewayWebsocketUpgradeRejected</code> and <code>MulletRootDiskCritical</code> 5 min; <code>KuredRebootLoop</code> has no <code>for:</code>), where the poll interval can be longer than the window itself.</li>
 </ul>
 
 <hr>
