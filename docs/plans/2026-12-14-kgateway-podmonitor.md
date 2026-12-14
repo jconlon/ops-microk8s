@@ -31,8 +31,8 @@ Prometheus (https://prometheus.verticon.com) has no auth, so once the PodMonitor
 
 ## Status
 - [x] coder: implement (PodMonitor `kgateway-gitops/resources/podmonitor-gateway-proxy.yaml`, rules `monitoring/rules/kgateway-alerts.yaml`, 5 new steps in `tests/kgateway/chainsaw-test.yaml`)
-- [ ] reviewer + auditor
+- [x] reviewer + auditor (no blocking findings)
 - [x] documenter (CLAUDE.md, README.md, docs/networking.html, docs/notifications.html, .claude/skills/kgateway/SKILL.md)
-- [ ] release Phase 1 (commit)
-- [ ] gate: user confirms push
-- [ ] release Phase 2 (push, sync, verify)
+- [x] release Phase 1 (commits 598a678, dddefb2)
+- [x] gate: user confirms push (2026-12-14)
+- [x] release Phase 2 (push 9260701..dddefb2, sync, verify): `kgateway-resources` and `cluster-rules` Synced + Healthy at dddefb2, no OutOfSync resources. Prometheus: target `kgateway-system/cluster-gateway-proxy` up for the one proxy pod, 207 series, `envoy_http_downstream_cx_upgrades_total` scraped, `envoy_server_live` = 1. Rules group `kgateway` loaded (health ok); `KgatewayWebsocketUpgradeRejected` and `KgatewayProxyMetricsAbsent` inactive. `just test-suite kgateway` PASS. Note: the first Prometheus check came back empty because the target had not been scraped yet; it was up after about 2.5 min. Follow-up: #174 (NetworkPolicy for port 9091)
