@@ -1,0 +1,85 @@
+# Issue #174: only Prometheus may reach the cluster-gateway proxy's stats port 9091.
+#
+# Port 9091 (http-monitoring) proxies GET /metrics, /stats* and /ready to Envoy admin. /stats
+# discloses hostnames, SNI/certificate names and route config names. Without this policy any pod,
+# or any node through a tunnel IP, could read it. The PodMonitor cluster-gateway-proxy (#173)
+# scrapes it from Prometheus, which is the only caller allowed below.
+#
+# Allowed:
+# - TCP 80 and 443 from EVERY source (no "from"). The LB Service cluster-gateway (192.168.0.224)
+#   uses externalTrafficPolicy: Cluster, so MetalLB clients arrive SNATed from node or VXLAN
+#   tunnel IPs, and in-cluster ClusterIP callers arrive from pod IPs. Do not narrow this rule.
+#   The numbers are the container ports kgateway v2.3.5 uses (Service targetPort 80/443). If a
+#   kgateway upgrade renumbers its listeners, this policy black-holes ALL ingress: the test step
+#   gateway-service-targetports-80-443 in tests/kgateway catches that (#174, D1).
+#   Any new Gateway listener port (e.g. a future TCPRoute listener) must be added to this rule
+#   in the same change; until it is, the policy drops it (the D1 step fails closed on it).
+# - TCP 9091 from the Prometheus pods in monitoring only (namespaceSelector AND podSelector in
+#   the same "from" element). The allow is label-based: any pod in monitoring that carries both
+#   Prometheus labels is admitted. That, and the host-network exception below, is only as strong
+#   as RBAC on pod creation, i.e. only meaningful once #144 enforces RBAC.
+#
+# Everything else into the proxy pods is denied, including 8082 (readiness_listener). Kubelet
+# probes (GET :8082/ready) are NOT affected: Calico always allows a host to reach its own local
+# pods, whatever the policy says. Accepted exception (same as #167, vLLM engine): a process on
+# the host network of the proxy pod's node can still reach 9091 and 8082. On 2026-12-14 the
+# proxy runs on tuna, whose host network carries the kubelet and other host processes plus the
+# hostNetwork pods calico-node, metallb speaker, node-exporter and the Ceph CSI plugins
+# (csi-rbdplugin, csi-cephfsplugin). Other nodes and all other pods are blocked.
+#
+# Egress is not restricted (policyTypes: Ingress only): the proxy needs xDS to the kgateway
+# controller (kgateway.kgateway-system.svc:9977), DNS, and every backend Service.
+# The kgateway controller pod is not selected (it has no gateway-name label) and is out of scope.
+#
+# protocol: TCP is set on every port so the source matches what the API server stores (#83).
+#
+# Deploy at a quiet time: this policy is in front of every HTTP(S) service on the gateway.
+# Established connections continue (conntrack); no pod restart. Verify with
+# `just test-suite kgateway` right after the sync.
+# Rollback (normal, gateway still working): git revert + push. The child app kgateway-resources
+# (automated, prune) removes the policy on its next automated sync of the reverted commit.
+# Emergency (gateway black-holed, cannot wait for the revert): do NOT use `ops argocd` or the
+# argocd CLI/UI, they go through https://argocd.verticon.com on this same gateway. Use kubectl
+# (the API server, 192.168.0.101:16443, is not behind the gateway; no ArgoCD login needed) and
+# git (GitHub). Pause auto-sync parent first: kgateway-apps has selfHeal and would re-apply the
+# child's syncPolicy from git. The child's prune only runs on its own automated sync, which is
+# why the policy must be deleted by hand while both are paused. Merge patch with null (not a
+# JSON-patch "remove") so a re-run on an already paused app succeeds instead of failing:
+#   kubectl patch application -n argocd kgateway-apps --type merge -p '{"spec":{"syncPolicy":{"automated":null}}}'
+#   kubectl patch application -n argocd kgateway-resources --type merge -p '{"spec":{"syncPolicy":{"automated":null}}}'
+#   kubectl delete networkpolicy -n kgateway-system cluster-gateway-proxy-ingress
+#   git revert <commit> && git push
+#   kubectl apply -f argoCD-apps/kgateway-apps.yaml
+# The last line restores the parent exactly from git (it is a root app, created by client-side
+# kubectl apply; no other Application manages it). Its selfHeal then re-applies the child from
+# argoCD-apps/kgateway/kgateway-resources-app.yaml, restoring the child's automated sync too.
+# Check both match git (automated {prune, selfHeal} on both; allow a few minutes for the child):
+#   kubectl get application -n argocd kgateway-apps kgateway-resources -o jsonpath='{range .items[*]}{.metadata.name} {.spec.syncPolicy}{"\n"}{end}'
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cluster-gateway-proxy-ingress
+  namespace: kgateway-system
+spec:
+  podSelector:
+    matchLabels:
+      gateway.networking.k8s.io/gateway-name: cluster-gateway
+  policyTypes:
+    - Ingress
+  ingress:
+    - ports:  # no "from": all sources
+        - protocol: TCP
+          port: 80
+        - protocol: TCP
+          port: 443
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:  # same element as namespaceSelector = AND
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+              operator.prometheus.io/name: prometheus-kube-prometheus-prometheus
+      ports:
+        - protocol: TCP
+          port: 9091

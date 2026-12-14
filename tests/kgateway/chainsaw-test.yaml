@@ -1093,3 +1093,200 @@ spec:
                 [ "$TRY" -lt 6 ] && { echo "retry $TRY/6 in 20s"; sleep 20; }
               done
               exit 1
+    # --- Issue #174: NetworkPolicy limits proxy port 9091 to Prometheus ------------------
+    # Order: the first three steps (gateway-service-targetports-80-443, gateway-proxy-ready,
+    # gateway-proxy-9091-routes-get-only) pass before and after the deploy, so a pre-deploy run
+    # reports them before it stops. gateway-proxy-networkpolicy-present and
+    # gateway-proxy-9091-not-reachable fail until kgateway-gitops/resources/
+    # networkpolicy-gateway-proxy.yaml is pushed and synced (kgateway-resources).
+    # gateway-proxy-scraped-under-policy comes last: it retries until Prometheus has a fresh
+    # (< 45 s old) up == 1 sample for every proxy pod, i.e. a scrape made with the policy in place.
+    - name: gateway-service-targetports-80-443
+      description: >-
+        The cluster-gateway Service targetPorts are still exactly 80 and 443, the numeric ports
+        the NetworkPolicy opens (#174, D1). A kgateway upgrade that renumbers its listeners
+        would otherwise make the policy drop all ingress.
+      try:
+        - script:
+            content: |
+              TP=$(kubectl get svc cluster-gateway -n kgateway-system -o jsonpath='{.spec.ports[*].targetPort}' | tr ' ' '\n' | sort -n | paste -sd' ')
+              [ "$TP" = "80 443" ] || { echo "FAIL: cluster-gateway targetPorts are '$TP', expected '80 443'; update networkpolicy-gateway-proxy.yaml"; exit 1; }
+              CP=$(kubectl get pod -n kgateway-system -l gateway.networking.k8s.io/gateway-name=cluster-gateway \
+                -o jsonpath='{range .items[*]}{range .spec.containers[*].ports[*]}{.containerPort}{"\n"}{end}{end}' | sort -un | paste -sd' ')
+              for P in 80 443 9091; do
+                case " $CP " in *" $P "*) ;; *) echo "FAIL: proxy pods have no container port $P (ports: $CP)"; exit 1;; esac
+              done
+              echo "PASS: Service targetPorts 80/443; proxy container ports: $CP"
+    - name: gateway-proxy-ready
+      description: >-
+        Every proxy pod is Ready (Ready count equals total, total >= 1), so kubelet probes on 8082
+        still pass with the NetworkPolicy in place (Calico always allows host-to-local-pod
+        traffic). A script, not an assert: a label-selected chainsaw assert passes when at least
+        one matching resource matches, so it would miss a NotReady pod among several.
+      try:
+        - script:
+            timeout: 2m
+            content: |
+              check() {
+                kubectl get pod -n kgateway-system -l gateway.networking.k8s.io/gateway-name=cluster-gateway -o json | python3 -c '
+              import json, sys
+              pods = json.load(sys.stdin)["items"]
+              if not pods:
+                  sys.exit("FAIL: no cluster-gateway pods found")
+              def ready(p):
+                  return any(c.get("type") == "Ready" and c.get("status") == "True"
+                             for c in p.get("status", {}).get("conditions", []))
+              bad = sorted(p["metadata"]["name"] for p in pods if not ready(p))
+              if bad:
+                  sys.exit("FAIL: %d/%d proxy pods Ready; not Ready: %s" % (len(pods) - len(bad), len(pods), " ".join(bad)))
+              print("PASS: %d/%d proxy pods Ready" % (len(pods), len(pods)))'
+              }
+              for TRY in 1 2 3 4 5 6; do
+                check && exit 0
+                [ "$TRY" -lt 6 ] && { echo "retry $TRY/6 in 10s"; sleep 10; }
+              done
+              exit 1
+    - name: gateway-proxy-9091-routes-get-only
+      description: >-
+        Regression guard (#174, D3): every route of the proxy's 9091 prometheus_listener in the
+        bootstrap ConfigMap still requires :method exact GET, so no mutating Envoy admin handler
+        is reachable on 9091 (3 routes in kgateway v2.3.5). Read-only.
+      try:
+        - script:
+            content: |
+              kubectl get configmap cluster-gateway -n kgateway-system -o jsonpath='{.data.envoy\.yaml}' | python3 -c '
+              import sys, yaml
+              d = yaml.safe_load(sys.stdin)
+              ls = [l for l in d["static_resources"]["listeners"] if l["name"] == "prometheus_listener"]
+              if len(ls) != 1:
+                  sys.exit("FAIL: prometheus_listener not found in the bootstrap")
+              l = ls[0]
+              if l["address"]["socket_address"]["port_value"] != 9091:
+                  sys.exit("FAIL: prometheus_listener is not on 9091")
+              routes = []
+              for fc in l["filter_chains"]:
+                  for f in fc["filters"]:
+                      for vh in f.get("typed_config", {}).get("route_config", {}).get("virtual_hosts", []):
+                          routes += vh.get("routes", [])
+              def get_only(r):
+                  hs = r.get("match", {}).get("headers", [])
+                  return any(h.get("name") == ":method" and h.get("string_match", {}).get("exact") == "GET"
+                             and not h.get("invert_match") for h in hs)
+              bad = [r.get("match") for r in routes if not get_only(r)]
+              if len(routes) != 3:
+                  sys.exit("FAIL: expected 3 routes on 9091, found %d: %s" % (len(routes), [r.get("match") for r in routes]))
+              if bad:
+                  sys.exit("FAIL: 9091 routes without a :method exact GET match: %s" % bad)
+              print("PASS: all 3 routes on 9091 require :method exact GET")'
+    - name: gateway-proxy-networkpolicy-present
+      description: >-
+        NetworkPolicy cluster-gateway-proxy-ingress selects the proxy pods, is Ingress-only,
+        allows 80/443 from every source and 9091 only from Prometheus in monitoring (#174)
+      try:
+        - assert:
+            resource:
+              apiVersion: networking.k8s.io/v1
+              kind: NetworkPolicy
+              metadata:
+                name: cluster-gateway-proxy-ingress
+                namespace: kgateway-system
+              spec:
+                podSelector:
+                  matchLabels:
+                    gateway.networking.k8s.io/gateway-name: cluster-gateway
+                policyTypes:
+                  - Ingress
+        - script:
+            content: |
+              kubectl get networkpolicy cluster-gateway-proxy-ingress -n kgateway-system -o json | python3 -c '
+              import json, sys
+              rules = json.load(sys.stdin)["spec"].get("ingress", [])
+              def ports(r):
+                  return sorted((p.get("protocol", "TCP"), p.get("port")) for p in r.get("ports", []))
+              serving = [r for r in rules if ports(r) == [("TCP", 80), ("TCP", 443)]]
+              stats = [r for r in rules if ports(r) == [("TCP", 9091)]]
+              fail = []
+              if len(rules) != 2:
+                  fail.append("expected 2 ingress rules, got %d" % len(rules))
+              if len(serving) != 1 or serving[0].get("from"):
+                  fail.append("no 80/443 rule open to all sources (it must have no from)")
+              want = [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "monitoring"}},
+                       "podSelector": {"matchLabels": {"app.kubernetes.io/name": "prometheus",
+                                                       "operator.prometheus.io/name": "prometheus-kube-prometheus-prometheus"}}}]
+              if len(stats) != 1 or stats[0].get("from") != want:
+                  fail.append("9091 rule does not allow exactly monitoring/prometheus: %s" % (stats[0].get("from") if stats else "missing"))
+              if fail:
+                  sys.exit("FAIL: " + "; ".join(fail))
+              print("PASS: 80/443 open to all sources, 9091 only from monitoring/prometheus")'
+    - name: gateway-proxy-9091-not-reachable
+      description: >-
+        Proxy port 9091 is not reachable from the chainsaw host (not Prometheus), checked per
+        proxy pod IP after a positive control on port 80 from the same host; pods on the
+        runner's own node are skipped with a WARN line (#174, D2)
+      try:
+        - script:
+            content: |
+              # Calico always lets a host reach its own local pods, so a pod on this node is
+              # skipped. GET only: never send POST/PUT to 9091. Dropped packets: curl times out
+              # and prints 000. The positive control (GET :80, open to every source) must answer
+              # first, so a 000 on 9091 means the policy dropped it, not that the pod IP is
+              # unreachable or the 80/443 rule drops non-local sources.
+              SELF=$(hostname -s)
+              PODS=$(kubectl get pod -n kgateway-system -l gateway.networking.k8s.io/gateway-name=cluster-gateway \
+                -o jsonpath='{range .items[*]}{.metadata.name} {.spec.nodeName} {.status.podIP}{"\n"}{end}')
+              [ -n "$PODS" ] || { echo "FAIL: no cluster-gateway pods found"; exit 1; }
+              CHECKED=0; FAIL=0
+              while read -r NAME NODE IP; do
+                [ -n "$NAME" ] || continue
+                if [ "$NODE" = "$SELF" ]; then
+                  echo "Skipped $NAME: on the runner's node ($NODE), where host-to-pod traffic is always allowed"
+                  continue
+                fi
+                [ -n "$IP" ] || { echo "FAIL $NAME: no pod IP"; FAIL=1; continue; }
+                CTRL=$(curl -s -o /dev/null -w '%{http_code}' --connect-timeout 5 --max-time 8 "http://$IP:80/" || true)
+                if [ "$CTRL" = "000" ]; then
+                  echo "FAIL $NAME ($NODE): positive control GET :80 got no answer from $SELF; pod IP unreachable or the 80/443 rule drops non-local sources"; FAIL=1
+                  continue
+                fi
+                CODE=$(curl -s -o /dev/null -w '%{http_code}' --connect-timeout 5 --max-time 8 "http://$IP:9091/metrics" || true)
+                CHECKED=$((CHECKED + 1))
+                if [ "$CODE" = "000" ]; then
+                  echo "PASS $NAME ($NODE): :80 answered HTTP $CTRL, 9091 not reachable from $SELF (connection dropped)"
+                else
+                  echo "FAIL $NAME ($NODE): 9091 answered HTTP $CODE from $SELF; NetworkPolicy not enforced"; FAIL=1
+                fi
+              done <<EOF
+              $PODS
+              EOF
+              if [ "$CHECKED" -eq 0 ] && [ "$FAIL" -eq 0 ]; then
+                echo "WARN: skipped — every proxy pod is on $SELF; enforcement not checked"
+              fi
+              exit $FAIL
+    - name: gateway-proxy-scraped-under-policy
+      description: >-
+        Prometheus still scrapes 9091 with the NetworkPolicy in place: for every proxy pod,
+        up == 1 and the sample is less than 45 s old (scrape interval 30 s). Retries for 2 min
+        so a run right after the sync waits for one scrape under the policy. Queries only.
+      try:
+        - script:
+            timeout: 4m
+            content: |
+              PROM=https://prometheus.verticon.com
+              PODS=$(kubectl get pod -n kgateway-system -l gateway.networking.k8s.io/gateway-name=cluster-gateway -o jsonpath='{.items[*].metadata.name}')
+              [ -n "$PODS" ] || { echo "no cluster-gateway pods found"; exit 1; }
+              check() {
+                curl -sfG --max-time 10 --data-urlencode 'query=up{job="kgateway-system/cluster-gateway-proxy"} == 1 and (time() - timestamp(up{job="kgateway-system/cluster-gateway-proxy"})) < 45' "$PROM/api/v1/query" | PODS="$PODS" python3 -c '
+              import json, os, sys
+              d = json.load(sys.stdin)
+              assert d["status"] == "success", d
+              got = {r["metric"].get("pod") for r in d["data"]["result"]}
+              missing = sorted(set(os.environ["PODS"].split()) - got)
+              if missing:
+                  sys.exit("FAIL: no fresh up == 1 sample for: " + " ".join(missing))
+              print("PASS: fresh up == 1 sample for " + " ".join(sorted(got)))'
+              }
+              for TRY in 1 2 3 4 5 6 7; do
+                check && exit 0
+                [ "$TRY" -lt 7 ] && { echo "retry $TRY/7 in 20s"; sleep 20; }
+              done
+              exit 1

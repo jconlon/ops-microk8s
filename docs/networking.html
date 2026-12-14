@@ -392,10 +392,42 @@ Static files on mullet's local disk (no Kubernetes involved at all)
 <div class="callout callout-warn">
   <strong>Accepted risk (#173).</strong> Prometheus has no auth, so anyone on the LAN can read per-backend request
   rates, latency and 4xx/5xx counts, including the vLLM and Argo Events webhook 401 rates. These are aggregate counts
-  only: no hostnames, paths, client IPs or headers. Separately, any pod can read the full unfiltered
-  <code>/stats</code> on proxy port 9091 (pre-existing); a NetworkPolicy is
-  <a href="https://github.com/jconlon/ops-microk8s/issues/174">#174</a>.
+  only: no hostnames, paths, client IPs or headers. The proxy's own port 9091, whose unfiltered
+  <code>/stats</code> does show hostnames, is closed to everything but Prometheus (below).
 </div>
+<p>
+  <strong>Proxy NetworkPolicy (<a href="https://github.com/jconlon/ops-microk8s/issues/174">#174</a>).</strong>
+  NetworkPolicy <code>kgateway-system/cluster-gateway-proxy-ingress</code>
+  (<code>kgateway-gitops/resources/networkpolicy-gateway-proxy.yaml</code>, app <code>kgateway-resources</code>, Ingress
+  only) selects the proxy pods. TCP 80 and 443 stay open to every source: the LB Service uses
+  <code>externalTrafficPolicy: Cluster</code>, so clients arrive SNATed. TCP 9091 (<code>/metrics</code>,
+  <code>/stats</code>, <code>/ready</code>) is allowed only from the Prometheus pod in <code>monitoring</code>, matched
+  by its labels. Everything else, including readiness port 8082, is denied; kubelet probes still work because Calico
+  always lets a host reach its own pods. The 9091 listener answers GET only, so POST and PUT never reach Envoy admin.
+  Egress is not restricted. The kgateway controller pod (9977 xDS, 9092 metrics) is not covered:
+  <a href="https://github.com/jconlon/ops-microk8s/issues/176">#176</a>.
+</p>
+<div class="callout callout-warn">
+  <strong>New listener port = policy change.</strong> NetworkPolicy ports are the pod's container ports after DNAT.
+  Any new Gateway listener port must be added to the policy's 80/443 rule in the same change, or its traffic is
+  dropped; <code>just test-suite kgateway</code> fails if the Service targetPorts are not exactly 80 and 443. A wrong
+  number black-holes every HTTP(S) service, so deploy policy changes at a quiet time. Rollback is a git revert; the
+  emergency runbook (kubectl only, since the argocd CLI and UI go through this gateway: remove auto-sync on
+  <code>kgateway-apps</code> first, then <code>kgateway-resources</code>, delete the policy, revert and push, restore
+  with <code>kubectl apply -f argoCD-apps/kgateway-apps.yaml</code>) is in the policy's header comment.
+</div>
+<div class="callout callout-warn">
+  <strong>Accepted exceptions (#174).</strong> The host network of the proxy pod's node (kubelet and hostNetwork pods
+  such as calico-node, the MetalLB speaker, node-exporter and the Ceph CSI plugins) can still reach 9091 and 8082, and
+  any pod created in <code>monitoring</code> with the two Prometheus labels is admitted. Both limits are only
+  meaningful once <a href="https://github.com/jconlon/ops-microk8s/issues/144">#144</a> enforces RBAC.
+</div>
+<p>
+  <code>just test-suite kgateway</code> checks that the policy exists, that 9091 is unreachable from the test host
+  (after a positive control on port 80; skipped with a warning if the proxy runs on that host's node), that the 9091
+  routes still accept GET only, that every proxy pod is Ready, and that Prometheus still scrapes every proxy pod
+  under the policy.
+</p>
 
 <table>
   <thead><tr><th>Item</th><th>Path / command</th></tr></thead>
@@ -410,6 +442,7 @@ Static files on mullet's local disk (no Kubernetes involved at all)
     <tr><td>Certificate manifests (git)</td><td><code>cert-manager-gitops/resources/certificates/</code></td></tr>
     <tr><td>Cert alert rules (git)</td><td><code>monitoring/rules/cert-manager-alerts.yaml</code></td></tr>
     <tr><td>Proxy PodMonitor</td><td><code>kubectl get podmonitor cluster-gateway-proxy -n kgateway-system</code></td></tr>
+    <tr><td>Proxy NetworkPolicy</td><td><code>kubectl get networkpolicy cluster-gateway-proxy-ingress -n kgateway-system</code></td></tr>
     <tr><td>Gateway alert rules (git)</td><td><code>monitoring/rules/kgateway-alerts.yaml</code></td></tr>
   </tbody>
 </table>

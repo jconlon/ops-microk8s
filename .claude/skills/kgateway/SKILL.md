@@ -87,7 +87,17 @@ specific topology.
   (should be 0); alerts `KgatewayWebsocketUpgradeRejected` and
   `KgatewayProxyMetricsAbsent` (`monitoring/rules/kgateway-alerts.yaml`).
   Counters appear only after their first increment. Prometheus has no auth
-  (accepted risk); proxy port 9091 is open to every pod (#174).
+  (accepted risk). Proxy port 9091 is reachable only from the Prometheus pod
+  (NetworkPolicy `cluster-gateway-proxy-ingress`, #174).
+- **Proxy NetworkPolicy** (#174,
+  `kgateway-gitops/resources/networkpolicy-gateway-proxy.yaml`): 80/443 open to
+  all sources, 9091 only from Prometheus in `monitoring`, all else denied. A
+  **new Gateway listener port** must be added to the policy's first (80/443)
+  rule in the same change, or the policy drops its traffic. NetworkPolicy ports
+  are the pod's **container ports after DNAT**, not the Service port — check
+  the Service `targetPort`. A wrong number black-holes every hostname. The
+  node's own host network can still reach the proxy (Calico host → local pod
+  exception). Emergency rollback runbook: the policy's header comment.
 - **Envoy keeps `%2F` in paths unchanged** (it normalizes `%2D`, dot segments
   and `//`, but `path_with_escaped_slashes_action` is unset and not exposed in
   v2.3.5), and Go backends decode it: `/-%2Fquit` reaches Prometheus' quit
