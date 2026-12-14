@@ -82,3 +82,15 @@ Revert the commit and push. Deleting the ListenerPolicy triggers the same 17-cha
 ## Status
 - 2026-12-08: research done; coder change made (uncommitted), dry-runs pass, lint clean. Review and audit: nothing blocking; round 2 fixes applied (Loki test timing, precondition guard, negative websocket probes, plan records). Awaiting release.
 - [x] release Phase 1 (commit only, not pushed): `76e4c14` feat (ListenerPolicy websocket upgrades, Prometheus POST/PUT deny except POST /api/v1, tests, docs). Affected ArgoCD app: `kgateway-resources` (on push). Phase 2 (push, sync, verify, Prometheus write-method checks, Envoy HCM baseline compare) is open.
+- 2026-12-14: Phase 2 state (read-only researcher check). `76e4c14` (feat) and `a43df90` (docs) are on origin/main. **They were pushed without the planned gate:** no quiet time was chosen (step 1) and no Envoy HCM baseline was taken (step 2), so step 5a could only check current values, not a diff.
+  - [ ] Step 1 quiet time: skipped.
+  - [ ] Step 2 baseline: skipped (no saved HCM, no counter value from before the change).
+  - [x] Step 3: ArgoCD `kgateway-resources` Synced/Healthy at `a43df90`; sync finished 2026-12-13T19:15:01Z (previous deployed revision `e79deca`, 2026-12-06). No resource OutOfSync, no #83 phantom OutOfSync on the prometheus route.
+  - [x] Step 4: ListenerPolicy `kgateway-system/cluster-gateway-listeners` (`enabledUpgrades: [websocket]`, target `cluster-gateway`) Accepted=True, Attached=True. HTTPRoute `monitoring/prometheus` Accepted=True, ResolvedRefs=True. DirectResponse `monitoring/prometheus-deny-write` (403) Accepted and Attached.
+  - [x] Step 5: `just test-suite kgateway` PASS (63 steps), including `prometheus-write-methods-denied`, `websocket-upgrade-grafana-live`, `websocket-loki-tail-survives-15s` and `websocket-upgrade-denied-without-auth`. Full `just test`: 19/19 suites passed.
+  - [x] Step 5a (current values only, no baseline to compare): the Envoy config dump has 18 HCMs (1 on listener 80, 17 filter chains on 443); all have `upgrade_configs: [{upgrade_type: websocket}]`, `use_remote_address: true`, `normalize_path: true`, `merge_slashes: true`.
+  - [ ] Step 6 (partial): `http.http.downstream_rq_ws_on_non_ws_route` = 6933 at ~17:11 UTC and unchanged at 17:13:59 UTC (cumulative since the gateway pod started 4d8h earlier, before the change). `downstream_cx_upgrades_total` on the port-80 listener = 6; the 443 listeners were not checked. No real browser session was observed, so the "read, use Grafana, read again" check is still open.
+  - [ ] Step 7: manual browser smoke test (Grafana Live updates, Explore → Loki → Live) still open; the user runs it.
+  - [x] Step 8: documenter pass. CLAUDE.md (kgateway bullet), `docs/networking.html` and `.claude/skills/kgateway/SKILL.md` already cover #166 (websocket ListenerPolicy, Prometheus write-method deny, accepted risks); no change needed.
+  - [x] Step 9: results commented on #166. Closing the issue is the user's call.
+  - Cluster otherwise healthy after mullet's scheduled kured reboot (~07:34 UTC 2026-12-14).
