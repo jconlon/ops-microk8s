@@ -959,3 +959,137 @@ spec:
                 fi
               done
               exit $FAIL
+    # --- Issue #173: Prometheus scrapes the gateway proxy (PodMonitor) ------------------
+    # Read-only: queries https://prometheus.verticon.com; never creates a firing alert.
+    # These steps fail until the PodMonitor (kgateway-resources) and the rule file
+    # monitoring/rules/kgateway-alerts.yaml (cluster-rules) are pushed and synced.
+    # Each Prometheus step retries up to 6 times, 20 s apart, to cover the first scrape and
+    # the rule reload right after an ArgoCD sync.
+    - name: gateway-proxy-podmonitor-present
+      try:
+        - assert:
+            resource:
+              apiVersion: monitoring.coreos.com/v1
+              kind: PodMonitor
+              metadata:
+                name: cluster-gateway-proxy
+                namespace: kgateway-system
+                labels:
+                  release: prometheus
+    - name: gateway-proxy-target-up
+      description: Every cluster-gateway proxy pod is a Prometheus target and up
+      try:
+        - script:
+            timeout: 4m
+            content: |
+              PROM=https://prometheus.verticon.com
+              PODS=$(kubectl get pod -n kgateway-system -l gateway.networking.k8s.io/gateway-name=cluster-gateway -o jsonpath='{.items[*].metadata.name}')
+              [ -n "$PODS" ] || { echo "no cluster-gateway pods found"; exit 1; }
+              check() {
+                curl -sfG --data-urlencode 'query=up{job="kgateway-system/cluster-gateway-proxy"} == 1' "$PROM/api/v1/query" | PODS="$PODS" python3 -c '
+              import json, os, sys
+              d = json.load(sys.stdin)
+              assert d["status"] == "success", d
+              got = {r["metric"].get("pod") for r in d["data"]["result"]}
+              missing = sorted(set(os.environ["PODS"].split()) - got)
+              if missing:
+                  sys.exit("FAIL: target not up for: " + " ".join(missing))
+              print("PASS: target up for " + " ".join(sorted(got)))'
+              }
+              for TRY in 1 2 3 4 5 6; do
+                check && exit 0
+                [ "$TRY" -lt 6 ] && { echo "retry $TRY/6 in 20s"; sleep 20; }
+              done
+              exit 1
+    - name: gateway-proxy-upgrade-counter-scraped
+      description: >-
+        envoy_http_downstream_cx_upgrades_total has data. Envoy exports it only after the first
+        upgrade; the websocket-upgrade-grafana-live step above makes one.
+      try:
+        - script:
+            timeout: 4m
+            content: |
+              PROM=https://prometheus.verticon.com
+              check() {
+                curl -sfG --data-urlencode 'query=envoy_http_downstream_cx_upgrades_total{envoy_http_conn_manager_prefix="http"}' "$PROM/api/v1/query" | python3 -c '
+              import json, sys
+              d = json.load(sys.stdin)
+              assert d["status"] == "success", d
+              res = d["data"]["result"]
+              if not res:
+                  sys.exit("FAIL: no envoy_http_downstream_cx_upgrades_total series")
+              for r in res:
+                  print("PASS " + r["metric"].get("pod", "?") + ": cx_upgrades_total=" + r["value"][1])'
+              }
+              for TRY in 1 2 3 4 5 6; do
+                check && exit 0
+                [ "$TRY" -lt 6 ] && { echo "retry $TRY/6 in 20s"; sleep 20; }
+              done
+              exit 1
+    - name: kgateway-alert-rules-loaded
+      description: Prometheus has loaded the kgateway rule group with both alerts, healthy
+      try:
+        - script:
+            timeout: 4m
+            content: |
+              check() {
+                curl -sfG --data-urlencode type=alert https://prometheus.verticon.com/api/v1/rules | python3 -c '
+              import json, sys
+              want = ["KgatewayProxyMetricsAbsent", "KgatewayWebsocketUpgradeRejected"]
+              groups = [g for g in json.load(sys.stdin)["data"]["groups"] if g["name"] == "kgateway"]
+              if not groups:
+                  sys.exit("FAIL: rule group kgateway not loaded")
+              rules = {r["name"]: r for g in groups for r in g["rules"]}
+              failed = False
+              for n in want:
+                  r = rules.get(n)
+                  if r is None:
+                      print("FAIL " + n + ": not loaded"); failed = True
+                  elif r.get("health") == "err":
+                      print("FAIL " + n + ": " + str(r.get("lastError"))); failed = True
+                  else:
+                      print("PASS " + n + ": health=" + str(r.get("health")) + " state=" + str(r.get("state")))
+              sys.exit(1 if failed else 0)
+              '
+              }
+              for TRY in 1 2 3 4 5 6; do
+                check && exit 0
+                [ "$TRY" -lt 6 ] && { echo "retry $TRY/6 in 20s"; sleep 20; }
+              done
+              exit 1
+    - name: kgateway-alert-expressions-evaluate
+      description: >-
+        The alert expressions evaluate against live data: the websocket-rejected expression
+        runs without error (it normally returns nothing; the result count is printed, not
+        asserted, because a real refusal is not a test failure here), and the metrics-absent expression
+        returns nothing (envoy_server_live is present). Queries only; no alert is created.
+      try:
+        - script:
+            timeout: 4m
+            content: |
+              # These queries copy the alert expressions in monitoring/rules/kgateway-alerts.yaml
+              # exactly (folded onto one line). Keep them in step with that file by hand.
+              PROM=https://prometheus.verticon.com
+              # Prints the number of result series; fails if the query errors.
+              count() {
+                curl -sfG --data-urlencode "query=$1" "$PROM/api/v1/query" | python3 -c '
+              import json, sys
+              d = json.load(sys.stdin)
+              assert d["status"] == "success", d
+              print(len(d["data"]["result"]))'
+              }
+              check() {
+                FAILED=0
+                N=$(count 'increase(envoy_http_downstream_rq_ws_on_non_ws_route{envoy_http_conn_manager_prefix="http"}[30m]) > 0 or ((envoy_http_downstream_rq_ws_on_non_ws_route{envoy_http_conn_manager_prefix="http"} + 0 > 0 unless envoy_http_downstream_rq_ws_on_non_ws_route{envoy_http_conn_manager_prefix="http"} offset 30m) and on(namespace, pod) (envoy_server_uptime < 1800 or envoy_server_live offset 30m))') \
+                  && echo "PASS ws-rejected expression evaluates ($N series)" \
+                  || { echo "FAIL ws-rejected expression: query failed"; FAILED=1; }
+                N=$(count 'absent(envoy_server_live{namespace="kgateway-system"})') \
+                  || { echo "FAIL metrics-absent expression: query failed"; return 1; }
+                if [ "$N" = "0" ]; then echo "PASS metrics-absent expression is empty (envoy_server_live present)"; else echo "FAIL metrics-absent expression returns $N series: envoy_server_live is missing"; FAILED=1; fi
+                return $FAILED
+              }
+              for TRY in 1 2 3 4 5 6; do
+                check && exit 0
+                [ "$TRY" -lt 6 ] && { echo "retry $TRY/6 in 20s"; sleep 20; }
+              done
+              exit 1

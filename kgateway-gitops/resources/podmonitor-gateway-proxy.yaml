@@ -1,0 +1,62 @@
+# Issue #173: Prometheus scrapes the cluster-gateway Envoy proxy (container kgateway-proxy,
+# port http-monitoring 9091, /metrics). The pod's prometheus.io/* annotations are ignored by
+# the Prometheus Operator, so this PodMonitor is the only scrape path.
+#
+# Selection: the live Prometheus podMonitorSelector is matchLabels {release: prometheus} (the
+# chart default; only serviceMonitorSelector and ruleSelector are {} in
+# monitoring/helm/prometheus-only-values.yaml) and podMonitorNamespaceSelector is {} (all
+# namespaces). The release label below makes it match, like the other PodMonitors in the repo
+# (postgresql-gitops/monitoring, kured) -- no Prometheus change needed.
+#
+# Cardinality: the endpoint exposes ~7.8k series. The keep-list below leaves ~200 (measured
+# 2026-12-14 against the live pod): gateway-wide HTTP counters (incl. the websocket upgrade
+# counters from #166) and the downstream request-time histogram, per-listener connection counts,
+# per-backend request counters plus latency sum/count (no per-backend buckets: those alone were
+# ~340 series), and a few envoy_server_* health gauges. It grows by ~10 series per new backend.
+# The admin (8082 readiness), ingress_http and prometheus (9091) HCMs, their listeners and the
+# admin_port_cluster are kgateway's own plumbing (probe and scrape traffic) and are dropped.
+# A counter that has never incremented (e.g. rq_timeout) is not exported until it does.
+# Kept on purpose: envoy_cluster_upstream_*{envoy_cluster_name="xds_cluster"} (the proxy's gRPC
+# xDS connection to the kgateway control plane): connect failures there mean config updates
+# stop reaching the proxy. Dropped on purpose (not in the keep-list):
+# envoy_listener_ssl_certificate_expiration_unix_time_seconds -- cert expiry alerting is done by
+# cert-manager metrics (#159, monitoring/rules/cert-manager-alerts.yaml).
+#
+# Accepted risk (#173, user decision): https://prometheus.verticon.com has no auth, so anyone on
+# the LAN can read these series: per-backend request rates, latency and 4xx/5xx counts,
+# including the 401 rates of vLLM and the Argo Events webhook. They are aggregate counts only
+# (no hostnames, paths, client IPs or headers).
+#
+# Caveat: port 80 and every 443 filter chain share the HCM stat prefix "http", so the
+# envoy_http_downstream_* counters are gateway-wide, not per hostname.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: cluster-gateway-proxy
+  namespace: kgateway-system
+  labels:
+    app.kubernetes.io/name: cluster-gateway
+    app.kubernetes.io/component: monitoring
+    release: prometheus  # Required for Prometheus discovery (podMonitorSelector)
+spec:
+  selector:
+    matchLabels:
+      gateway.networking.k8s.io/gateway-name: cluster-gateway
+  podMetricsEndpoints:
+    - port: http-monitoring
+      path: /metrics
+      interval: 30s
+      metricRelabelings:
+        - sourceLabels: [__name__]
+          action: keep
+          regex: >-
+            envoy_http_downstream_(cx_(total|active|destroy|upgrades_total|upgrades_active|rx_bytes_total|tx_bytes_total)|rq_(total|active|xx|ws_on_non_ws_route|timeout|rx_reset|tx_reset|time_bucket|time_sum|time_count))|envoy_listener_(downstream_cx_(total|active|destroy)|http_downstream_rq_xx|ssl_handshake|ssl_connection_error)|envoy_cluster_upstream_(rq_(total|active|xx|pending_active|timeout|retry|time_sum|time_count)|cx_connect_fail|cx_active)|envoy_server_(live|state|uptime|memory_allocated|memory_heap_size|total_connections|concurrency|days_until_first_cert_expiring)
+        - sourceLabels: [envoy_http_conn_manager_prefix]
+          action: drop
+          regex: admin|ingress_http|prometheus
+        - sourceLabels: [envoy_listener_address]
+          action: drop
+          regex: 0\.0\.0\.0_(8082|9091)
+        - sourceLabels: [envoy_cluster_name]
+          action: drop
+          regex: admin_port_cluster

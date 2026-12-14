@@ -357,6 +357,45 @@ Static files on mullet's local disk (no Kubernetes involved at all)
   An off-workstation channel and a Watchdog dead-man's switch are
   <a href="https://github.com/jconlon/ops-microk8s/issues/165">#165</a>.
 </div>
+<p>
+  <strong>Proxy metrics and alerting (<a href="https://github.com/jconlon/ops-microk8s/issues/173">#173</a>).</strong>
+  PodMonitor <code>kgateway-system/cluster-gateway-proxy</code> (<code>kgateway-gitops/resources/podmonitor-gateway-proxy.yaml</code>,
+  ArgoCD app <code>kgateway-resources</code>) scrapes the Envoy proxy on port <code>http-monitoring</code> (9091,
+  <code>/metrics</code>) every 30 s; a keep-list leaves about 200 series. Port 80 and every 443 filter chain share the
+  stat prefix <code>http</code>, so the <code>envoy_http_downstream_*</code> counters are gateway-wide, with no split by
+  listener or hostname. Per-backend stats are <code>envoy_cluster_upstream_*</code> by <code>envoy_cluster_name</code>
+  (<code>kube_&lt;ns&gt;_&lt;svc&gt;_&lt;port&gt;</code>). PrometheusRule <code>monitoring/kgateway-alerts</code>
+  (<code>monitoring/rules/kgateway-alerts.yaml</code>, app <code>cluster-rules</code>):
+</p>
+<table>
+  <thead><tr><th>Alert</th><th>Severity</th><th>Fires when</th></tr></thead>
+  <tbody>
+    <tr><td><code>KgatewayWebsocketUpgradeRejected</code></td><td>warning</td><td>any websocket upgrade refused (403) in the last 30 min, a single one included, also on a newly started proxy pod: the websocket ListenerPolicy is missing, detached or no longer applied (e.g. after a kgateway upgrade)</td></tr>
+    <tr><td><code>KgatewayProxyMetricsAbsent</code></td><td>warning</td><td>no proxy metrics for 30 min (proxy down or scrape broken, so the alert above cannot fire)</td></tr>
+  </tbody>
+</table>
+<p>Useful queries in Grafana Explore (Prometheus datasource, Code mode):</p>
+<table>
+  <thead><tr><th>Query</th><th>Shows</th></tr></thead>
+  <tbody>
+    <tr><td><code>increase(envoy_http_downstream_rq_ws_on_non_ws_route{envoy_http_conn_manager_prefix="http"}[1h])</code></td><td>refused websocket upgrades (should be 0)</td></tr>
+    <tr><td><code>envoy_http_downstream_cx_upgrades_active{envoy_http_conn_manager_prefix="http"}</code></td><td>open websocket connections</td></tr>
+    <tr><td><code>increase(envoy_http_downstream_cx_upgrades_total{envoy_http_conn_manager_prefix="http"}[15m])</code></td><td>websocket upgrades accepted</td></tr>
+    <tr><td><code>envoy_cluster_upstream_rq_xx</code>, <code>envoy_cluster_upstream_rq_time_sum</code> / <code>_count</code> by <code>envoy_cluster_name</code></td><td>per-backend status classes and mean latency</td></tr>
+  </tbody>
+</table>
+<p>
+  <code>just test-suite kgateway</code> checks the PodMonitor, that the target is up for every proxy pod, that
+  <code>envoy_http_downstream_cx_upgrades_total</code> is scraped, and that both rules are loaded and evaluate.
+  Envoy exports a counter only after its first increment, so an absent series is normal.
+</p>
+<div class="callout callout-warn">
+  <strong>Accepted risk (#173).</strong> Prometheus has no auth, so anyone on the LAN can read per-backend request
+  rates, latency and 4xx/5xx counts, including the vLLM and Argo Events webhook 401 rates. These are aggregate counts
+  only: no hostnames, paths, client IPs or headers. Separately, any pod can read the full unfiltered
+  <code>/stats</code> on proxy port 9091 (pre-existing); a NetworkPolicy is
+  <a href="https://github.com/jconlon/ops-microk8s/issues/174">#174</a>.
+</div>
 
 <table>
   <thead><tr><th>Item</th><th>Path / command</th></tr></thead>
@@ -370,6 +409,8 @@ Static files on mullet's local disk (no Kubernetes involved at all)
     <tr><td>Gateway manifests (git)</td><td><code>kgateway-gitops/resources/</code></td></tr>
     <tr><td>Certificate manifests (git)</td><td><code>cert-manager-gitops/resources/certificates/</code></td></tr>
     <tr><td>Cert alert rules (git)</td><td><code>monitoring/rules/cert-manager-alerts.yaml</code></td></tr>
+    <tr><td>Proxy PodMonitor</td><td><code>kubectl get podmonitor cluster-gateway-proxy -n kgateway-system</code></td></tr>
+    <tr><td>Gateway alert rules (git)</td><td><code>monitoring/rules/kgateway-alerts.yaml</code></td></tr>
   </tbody>
 </table>
 

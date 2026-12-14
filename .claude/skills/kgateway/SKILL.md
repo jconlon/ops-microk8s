@@ -75,6 +75,19 @@ specific topology.
   the request is complete), but the 5 min stream idle timeout does apply. No
   websocket over HTTP/2 (RFC 8441) in v2.3.5: probe with `curl --http1.1`.
   Changing the ListenerPolicy drains every gateway connection once.
+- **Envoy metrics are in Prometheus** (#173): PodMonitor
+  `kgateway-system/cluster-gateway-proxy` (port `http-monitoring` 9091,
+  job `kgateway-system/cluster-gateway-proxy`, keep-list ~200 series). Port 80
+  and all 443 chains share the stat prefix `http`, so
+  `envoy_http_downstream_*{envoy_http_conn_manager_prefix="http"}` is
+  gateway-wide — it cannot tell which hostname or route was hit. Per backend:
+  `envoy_cluster_upstream_rq_xx`, `_rq_time_sum`/`_count` by
+  `envoy_cluster_name` (`kube_<ns>_<svc>_<port>`). Refused websocket
+  upgrades: `increase(envoy_http_downstream_rq_ws_on_non_ws_route{envoy_http_conn_manager_prefix="http"}[1h])`
+  (should be 0); alerts `KgatewayWebsocketUpgradeRejected` and
+  `KgatewayProxyMetricsAbsent` (`monitoring/rules/kgateway-alerts.yaml`).
+  Counters appear only after their first increment. Prometheus has no auth
+  (accepted risk); proxy port 9091 is open to every pod (#174).
 - **Envoy keeps `%2F` in paths unchanged** (it normalizes `%2D`, dot segments
   and `//`, but `path_with_escaped_slashes_action` is unset and not exposed in
   v2.3.5), and Go backends decode it: `/-%2Fquit` reaches Prometheus' quit

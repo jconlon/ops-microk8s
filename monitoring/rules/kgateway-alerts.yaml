@@ -1,0 +1,87 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: kgateway-alerts
+  namespace: monitoring
+  labels:
+    app: kube-prometheus-stack
+spec:
+  # Issue #173. Metrics come from the PodMonitor kgateway-system/cluster-gateway-proxy
+  # (kgateway-gitops/resources/podmonitor-gateway-proxy.yaml), which scrapes the cluster-gateway
+  # Envoy proxy on port http-monitoring (9091) and keeps only a short list of series.
+  # Port 80 and every 443 filter chain share the HCM stat prefix "http", so these counters are
+  # gateway-wide: they cannot say which hostname or route was hit.
+  groups:
+    - name: kgateway
+      interval: 1m
+      rules:
+        - alert: KgatewayWebsocketUpgradeRejected
+          # Envoy counts a websocket handshake on a route where upgrades are not enabled in
+          # rq_ws_on_non_ws_route (and answers 403). #166 enabled upgrades gateway-wide with the
+          # ListenerPolicy kgateway-system/cluster-gateway-listeners, so any increase means that
+          # policy is missing, detached or no longer applied (e.g. after a kgateway upgrade).
+          # The counter exists only after its first increment, so an absent series is normal.
+          #
+          # Branch 1 (increase > 0): refusals on a series that already existed.
+          # Branch 2 (series is new): increase() never counts a series' first sample, so a proxy
+          # pod that refuses upgrades from its start (e.g. a kgateway upgrade rolls the proxy and
+          # the ListenerPolicy no longer applies) would never fire branch 1. Branch 2 fires when
+          # the series exists now but did not 30 minutes ago. `unless` matches on all labels
+          # (pod, instance), so a new pod's series is not hidden by an old pod's; the long-lived
+          # series of a pod that existed 30 minutes ago is hidden (no alert for old refusals).
+          # The final `and on(namespace, pod)` stops branch 2 from firing on the first deploy of
+          # the PodMonitor (and after a Prometheus data gap): there the series is "new" only
+          # because nothing was scraped 30 minutes ago. Branch 2 counts only if the pod is
+          # younger than 30 minutes (envoy_server_uptime < 1800: restart case) or was already
+          # scraped 30 minutes ago (envoy_server_live offset 30m: first refusal on a running
+          # pod). Missed by design: a first-ever refusal within 30 minutes of the PodMonitor's
+          # first scrape on a pod older than 30 minutes (the next refusal fires branch 1).
+          # `+ 0` drops __name__ so both branches return the same shape (`or` already
+          # de-duplicates on the other labels, and alert labels never include __name__).
+          # A single refusal fires (accepted).
+          expr: >-
+            increase(envoy_http_downstream_rq_ws_on_non_ws_route{envoy_http_conn_manager_prefix="http"}[30m]) > 0
+            or
+            (
+              (
+                envoy_http_downstream_rq_ws_on_non_ws_route{envoy_http_conn_manager_prefix="http"} + 0 > 0
+                unless
+                envoy_http_downstream_rq_ws_on_non_ws_route{envoy_http_conn_manager_prefix="http"} offset 30m
+              )
+              and on(namespace, pod)
+              (envoy_server_uptime < 1800 or envoy_server_live offset 30m)
+            )
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "kgateway refused {{ printf \"%.0f\" $value }} websocket upgrades in the last 30 minutes"
+            description: >-
+              The cluster-gateway Envoy proxy ({{ $labels.namespace }}/{{ $labels.pod }}) counted
+              {{ printf "%.0f" $value }} websocket handshakes on a route without upgrades enabled in the
+              last 30 minutes and answered them with 403. Upgrades are meant to be enabled
+              gateway-wide (#166), so Grafana Live, Loki live tail, Hasura subscriptions and
+              Jellyfin's socket are probably broken.
+            runbook: >-
+              kubectl get listenerpolicy -n kgateway-system cluster-gateway-listeners -o yaml
+              (status, targetRefs, enabledUpgrades: [websocket]); compare with
+              kgateway-gitops/resources/listenerpolicy-websocket.yaml and check that the
+              kgateway-resources ArgoCD app is Synced; just test-suite kgateway
+              (websocket-upgrade-grafana-live).
+
+        - alert: KgatewayProxyMetricsAbsent
+          expr: absent(envoy_server_live{namespace="kgateway-system"})
+          for: 30m
+          labels:
+            severity: warning
+            namespace: kgateway-system
+          annotations:
+            summary: "No kgateway Envoy proxy metrics in Prometheus"
+            description: >-
+              envoy_server_live from the cluster-gateway proxy has been absent for 30 minutes:
+              the proxy pod is down or the PodMonitor scrape (port http-monitoring, 9091) is
+              broken, so KgatewayWebsocketUpgradeRejected cannot fire.
+            runbook: >-
+              kubectl get pods,podmonitor -n kgateway-system; check the
+              kgateway-system/cluster-gateway-proxy target on
+              https://prometheus.verticon.com/targets; just test-suite kgateway.
