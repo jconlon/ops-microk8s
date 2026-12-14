@@ -49,7 +49,9 @@
 #   kubectl patch application -n argocd kgateway-resources --type merge -p '{"spec":{"syncPolicy":{"automated":null}}}'
 #   kubectl delete networkpolicy -n kgateway-system cluster-gateway-proxy-ingress
 #   git revert <commit> && git push
-#   kubectl apply -f argoCD-apps/kgateway-apps.yaml
+#   kubectl apply -f argoCD-apps/kgateway-apps.yaml   # only once the revert is on origin/main
+# Run the last line only after the revert is on origin/main: otherwise the restored selfHeal
+# re-enables the child's automated sync, which re-creates the policy from HEAD.
 # The last line restores the parent exactly from git (it is a root app, created by client-side
 # kubectl apply; no other Application manages it). Its selfHeal then re-applies the child from
 # argoCD-apps/kgateway/kgateway-resources-app.yaml, restoring the child's automated sync too.

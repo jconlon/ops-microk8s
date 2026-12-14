@@ -77,15 +77,16 @@ specific topology.
   Changing the ListenerPolicy drains every gateway connection once.
 - **Envoy metrics are in Prometheus** (#173): PodMonitor
   `kgateway-system/cluster-gateway-proxy` (port `http-monitoring` 9091,
-  job `kgateway-system/cluster-gateway-proxy`, keep-list ~200 series). Port 80
+  job `kgateway-system/cluster-gateway-proxy`, keep-list ~211 series). Port 80
   and all 443 chains share the stat prefix `http`, so
   `envoy_http_downstream_*{envoy_http_conn_manager_prefix="http"}` is
   gateway-wide — it cannot tell which hostname or route was hit. Per backend:
   `envoy_cluster_upstream_rq_xx`, `_rq_time_sum`/`_count` by
   `envoy_cluster_name` (`kube_<ns>_<svc>_<port>`). Refused websocket
   upgrades: `increase(envoy_http_downstream_rq_ws_on_non_ws_route{envoy_http_conn_manager_prefix="http"}[1h])`
-  (should be 0); alerts `KgatewayWebsocketUpgradeRejected` and
-  `KgatewayProxyMetricsAbsent` (`monitoring/rules/kgateway-alerts.yaml`).
+  (should be 0); alerts `KgatewayWebsocketUpgradeRejected`,
+  `KgatewayProxyMetricsAbsent` and `KgatewayXdsDisconnected` (#176)
+  (`monitoring/rules/kgateway-alerts.yaml`).
   Counters appear only after their first increment. Prometheus has no auth
   (accepted risk). Proxy port 9091 is reachable only from the Prometheus pod
   (NetworkPolicy `cluster-gateway-proxy-ingress`, #174).
@@ -98,6 +99,16 @@ specific topology.
   the Service `targetPort`. A wrong number black-holes every hostname. The
   node's own host network can still reach the proxy (Calico host → local pod
   exception). Emergency rollback runbook: the policy's header comment.
+- **Controller NetworkPolicy** (#176,
+  `kgateway-gitops/resources/networkpolicy-controller.yaml`,
+  `kgateway-controller-ingress`): 9977 (xDS) only from `kgateway: kube-gateway`
+  pods in `kgateway-system`, 9093 open, 9092 closed. A change to it **only bites
+  at the next xDS reconnect**: Calico conntrack keeps the existing ADS stream,
+  so a wrong policy can sit unnoticed for days. After the sync, force a
+  reconnect (`kubectl rollout restart deploy/kgateway -n kgateway-system`) and
+  check `envoy_control_plane_connected_state` is 1 for every proxy (or run
+  `just test-suite kgateway`). A new xDS port must go into the policy in the
+  same change.
 - **Envoy keeps `%2F` in paths unchanged** (it normalizes `%2D`, dot segments
   and `//`, but `path_with_escaped_slashes_action` is unset and not exposed in
   v2.3.5), and Go backends decode it: `/-%2Fquit` reaches Prometheus' quit

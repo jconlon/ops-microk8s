@@ -1,0 +1,106 @@
+# Issue #176: only kgateway proxy pods may reach the kgateway controller's xDS port 9977.
+#
+# The controller (Deployment kgateway, labels kgateway=kgateway + app.kubernetes.io/component=
+# controller) serves the full Envoy configuration to the cluster-gateway proxy over xDS (ADS,
+# gRPC) on 9977. That configuration carries the TLS private keys of every *.verticon.com
+# hostname INLINE (tls_certificates.private_key.inline_bytes in the LDS listener filter chains;
+# no SDS), and the channel is plaintext (bootstrap xds_cluster has no transport_socket; chart
+# controller.xds.tls.enabled is false), so the keys and the proxy's service-account JWT cross the
+# pod network unencrypted. The xDS server authenticates each stream with a TokenReview of a
+# projected token (audience kgateway) and serves the config of the Gateway named after the
+# token's ServiceAccount, so a client needs a kgateway-system/cluster-gateway token.
+#
+# Caveat (#144): the API server runs AlwaysAllow, so today any pod can read the *-tls Secrets in
+# kgateway-system directly, mint a cluster-gateway token (serviceaccounts/token create), or create
+# a pod carrying the proxy label below. This policy closes the network path only; its value
+# starts once #144 enforces RBAC. It is defence in depth until then.
+#
+# Allowed:
+# - TCP 9977 (grpc-xds) from pods labelled kgateway=kube-gateway in kgateway-system only (a
+#   podSelector without namespaceSelector = same namespace). kgateway labels every Gateway's
+#   proxy pods kgateway=kube-gateway, so a second Gateway in this namespace keeps working without
+#   editing the policy. A Gateway in another namespace would need a namespaceSelector here; that
+#   is left out on purpose: until #144, anyone can create a pod with that label in their own
+#   namespace, so a cluster-wide selector would admit every namespace.
+# - TCP 9093 (health, GET /readyz only) from every source: harmless, and the test step
+#   kgateway-controller-ports-not-reachable uses it as its positive control (#176, D3).
+# - TCP 9092 (metrics): no rule, so reachable by nobody (#176, D2: not scraped). If it is ever
+#   scraped, add a monitoring/prometheus "from" rule as in networkpolicy-gateway-proxy.yaml.
+# The controller's admin server (9095, /snapshots/xds etc.) binds localhost only and is not
+# reachable over the pod network at all; kubectl exec/port-forward reach it (an RBAC matter, #144).
+# No webhooks, APIServices or other controllers call the controller pod (checked 2026-12-14).
+#
+# Accepted exception (same as #167, #174): Calico always allows a host to reach its own local
+# pods, so the host network of the controller pod's node can still reach 9977 and 9092. Kubelet
+# probes (GET :9093/readyz) rely on that too. On 2026-12-14 the controller runs on tuna, whose
+# host network carries the kubelet and other host processes plus the hostNetwork pods
+# calico-node, metallb speaker, node-exporter and the Ceph CSI plugins (csi-rbdplugin,
+# csi-cephfsplugin). Other nodes and all other pods are blocked. The exception moves with the
+# controller pod: the Deployment has no nodeSelector, so after a reschedule it is the new node's
+# host network (including any later hostNetwork or `kubectl debug node/...` pod there).
+#
+# Egress is not restricted (policyTypes: Ingress only): the controller needs the API server
+# (watches, leader election, TokenReview) and DNS.
+#
+# New xDS port: the numbers are the container ports of kgateway v2.3.5 (Service kgateway:
+# 9977/9093/9092). If a kgateway upgrade renumbers xDS, this policy drops it and the proxy is cut
+# off at its next reconnect. The test step kgateway-controller-service-targetports in
+# tests/kgateway fails closed on any port change; update this rule in the same change.
+#
+# protocol: TCP is set on every port so the source matches what the API server stores (#83).
+#
+# Latent failure (conntrack): Calico accepts packets of established flows before the policy
+# rules, so the proxy's existing long-lived ADS stream survives the policy whether it is right
+# or wrong. A wrong policy shows only at the next reconnect (controller or proxy restart, a kured
+# reboot of the node, a keepalive drop), possibly days later, and quietly: the proxy keeps
+# serving its last config, but new routes and certificate renewals stop reaching it (with HSTS,
+# #154, a missed renewal becomes a hard browser error). So the release forces a reconnect right
+# after the sync (`kubectl rollout restart deploy/kgateway -n kgateway-system`, human-approved,
+# at a quiet time; proxies keep serving during it), then runs `just test-suite kgateway`
+# (kgateway-proxy-xds-connected, kgateway-xds-stream-after-policy). Alert
+# KgatewayXdsDisconnected (monitoring/rules/kgateway-alerts.yaml) catches a later disconnect.
+#
+# Rollback (normal): serving does not depend on this policy, so argocd.verticon.com keeps
+# working: git revert + push. The child app kgateway-resources (automated, prune) removes the
+# policy on its next automated sync of the reverted commit.
+# Emergency (cannot wait for the revert): use kubectl (the API server, 192.168.0.101:16443, is
+# not behind the gateway; no ArgoCD login needed) and git (GitHub). Pause auto-sync parent first:
+# kgateway-apps has selfHeal and would re-apply the child's syncPolicy from git. The child's
+# prune only runs on its own automated sync, which is why the policy must be deleted by hand
+# while both are paused. Merge patch with null (not a JSON-patch "remove") so a re-run on an
+# already paused app succeeds instead of failing:
+#   kubectl patch application -n argocd kgateway-apps --type merge -p '{"spec":{"syncPolicy":{"automated":null}}}'
+#   kubectl patch application -n argocd kgateway-resources --type merge -p '{"spec":{"syncPolicy":{"automated":null}}}'
+#   kubectl delete networkpolicy -n kgateway-system kgateway-controller-ingress
+#   git revert <commit> && git push
+#   kubectl apply -f argoCD-apps/kgateway-apps.yaml   # only once the revert is on origin/main
+# Run the last line only after the revert is on origin/main: otherwise the restored selfHeal
+# re-enables the child's automated sync, which re-creates the policy from HEAD.
+# The last line restores the parent exactly from git (it is a root app, created by client-side
+# kubectl apply; no other Application manages it). Its selfHeal then re-applies the child from
+# argoCD-apps/kgateway/kgateway-resources-app.yaml, restoring the child's automated sync too.
+# Check both match git (automated {prune, selfHeal} on both; allow a few minutes for the child):
+#   kubectl get application -n argocd kgateway-apps kgateway-resources -o jsonpath='{range .items[*]}{.metadata.name} {.spec.syncPolicy}{"\n"}{end}'
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kgateway-controller-ingress
+  namespace: kgateway-system
+spec:
+  podSelector:
+    matchLabels:
+      kgateway: kgateway
+      app.kubernetes.io/component: controller
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:  # no namespaceSelector: kgateway-system only
+            matchLabels:
+              kgateway: kube-gateway
+      ports:
+        - protocol: TCP
+          port: 9977
+    - ports:  # no "from": all sources (GET /readyz only)
+        - protocol: TCP
+          port: 9093

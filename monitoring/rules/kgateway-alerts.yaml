@@ -6,7 +6,7 @@ metadata:
   labels:
     app: kube-prometheus-stack
 spec:
-  # Issue #173. Metrics come from the PodMonitor kgateway-system/cluster-gateway-proxy
+  # Issues #173, #176. Metrics come from the PodMonitor kgateway-system/cluster-gateway-proxy
   # (kgateway-gitops/resources/podmonitor-gateway-proxy.yaml), which scrapes the cluster-gateway
   # Envoy proxy on port http-monitoring (9091) and keeps only a short list of series.
   # Port 80 and every 443 filter chain share the HCM stat prefix "http", so these counters are
@@ -85,3 +85,46 @@ spec:
               kubectl get pods,podmonitor -n kgateway-system; check the
               kgateway-system/cluster-gateway-proxy target on
               https://prometheus.verticon.com/targets; just test-suite kgateway.
+
+        - alert: KgatewayXdsDisconnected
+          # Issue #176. envoy_control_plane_connected_state is 1 while the proxy's ADS stream to
+          # the kgateway controller (kgateway.kgateway-system.svc:9977) is up and 0 once it drops.
+          # While it is 0 the proxy keeps serving its last config, but new routes and certificate
+          # renewals stop reaching it. A wrong NetworkPolicy kgateway-system/
+          # kgateway-controller-ingress shows up here only at the next reconnect (conntrack keeps
+          # the old stream), possibly days after the change.
+          # Branch 1: the gauge is 0.
+          # Branch 2: the proxy is scraped (envoy_server_live) but has no connected_state series.
+          # The 9091 /metrics is /stats/prometheus?usedonly, so a proxy that has never connected
+          # since its start may not export the gauge at all. `unless on(namespace, pod)` keeps a
+          # proxy pod without the gauge. Its value is envoy_server_live (1), not 0.
+          # No series at all (scrape broken, proxy down) is KgatewayProxyMetricsAbsent's case.
+          # for: 10m covers a normal reconnect (controller rollout, proxy start-up) and a deploy
+          # where this rule loads before the new connected_state series is scraped (#176 D8).
+          expr: >-
+            envoy_control_plane_connected_state{namespace="kgateway-system"} == 0
+            or
+            (
+              envoy_server_live{namespace="kgateway-system"}
+              unless on(namespace, pod)
+              envoy_control_plane_connected_state{namespace="kgateway-system"}
+            )
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "kgateway proxy {{ $labels.pod }} has no xDS connection to the controller"
+            description: >-
+              The cluster-gateway Envoy proxy ({{ $labels.namespace }}/{{ $labels.pod }}) has had no
+              ADS stream to the kgateway controller (port 9977) for 10 minutes, or has never
+              reported one. It keeps serving its last configuration, but new or changed routes
+              and renewed certificates are not applied until it reconnects.
+            runbook: >-
+              kubectl get pods,networkpolicy -n kgateway-system (controller kgateway-* Running and
+              Ready; policy kgateway-controller-ingress must allow TCP 9977 from pods labelled
+              kgateway=kube-gateway, compare with
+              kgateway-gitops/resources/networkpolicy-controller.yaml, and the Service kgateway
+              must still target 9977); controller logs (kubectl logs -n kgateway-system
+              deploy/kgateway); just test-suite kgateway (kgateway-controller-*,
+              kgateway-proxy-xds-connected). Emergency rollback runbook: header of
+              networkpolicy-controller.yaml.

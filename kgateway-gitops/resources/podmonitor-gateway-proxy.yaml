@@ -18,7 +18,13 @@
 # A counter that has never incremented (e.g. rq_timeout) is not exported until it does.
 # Kept on purpose: envoy_cluster_upstream_*{envoy_cluster_name="xds_cluster"} (the proxy's gRPC
 # xDS connection to the kgateway control plane): connect failures there mean config updates
-# stop reaching the proxy. Dropped on purpose (not in the keep-list):
+# stop reaching the proxy. Also kept (#176, D4) for the same reason:
+# envoy_control_plane_connected_state (gauge, 1 while the ADS stream is up; alert
+# KgatewayXdsDisconnected) and envoy_listener_manager_lds_update_(success|rejected) /
+# envoy_cluster_manager_cds_update_(success|rejected) (config pushes applied or refused). +5
+# series per proxy at most; /metrics is /stats/prometheus?usedonly, so the *_rejected counters
+# appear only after their first increment (+3 per proxy today, ~211 in all).
+# Dropped on purpose (not in the keep-list):
 # envoy_listener_ssl_certificate_expiration_unix_time_seconds -- cert expiry alerting is done by
 # cert-manager metrics (#159, monitoring/rules/cert-manager-alerts.yaml).
 #
@@ -50,7 +56,7 @@ spec:
         - sourceLabels: [__name__]
           action: keep
           regex: >-
-            envoy_http_downstream_(cx_(total|active|destroy|upgrades_total|upgrades_active|rx_bytes_total|tx_bytes_total)|rq_(total|active|xx|ws_on_non_ws_route|timeout|rx_reset|tx_reset|time_bucket|time_sum|time_count))|envoy_listener_(downstream_cx_(total|active|destroy)|http_downstream_rq_xx|ssl_handshake|ssl_connection_error)|envoy_cluster_upstream_(rq_(total|active|xx|pending_active|timeout|retry|time_sum|time_count)|cx_connect_fail|cx_active)|envoy_server_(live|state|uptime|memory_allocated|memory_heap_size|total_connections|concurrency|days_until_first_cert_expiring)
+            envoy_http_downstream_(cx_(total|active|destroy|upgrades_total|upgrades_active|rx_bytes_total|tx_bytes_total)|rq_(total|active|xx|ws_on_non_ws_route|timeout|rx_reset|tx_reset|time_bucket|time_sum|time_count))|envoy_listener_(downstream_cx_(total|active|destroy)|http_downstream_rq_xx|ssl_handshake|ssl_connection_error)|envoy_cluster_upstream_(rq_(total|active|xx|pending_active|timeout|retry|time_sum|time_count)|cx_connect_fail|cx_active)|envoy_control_plane_connected_state|envoy_listener_manager_lds_update_(success|rejected)|envoy_cluster_manager_cds_update_(success|rejected)|envoy_server_(live|state|uptime|memory_allocated|memory_heap_size|total_connections|concurrency|days_until_first_cert_expiring)
         - sourceLabels: [envoy_http_conn_manager_prefix]
           action: drop
           regex: admin|ingress_http|prometheus

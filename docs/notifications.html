@@ -285,6 +285,12 @@ notify-send was chosen instead because:</p>
       <td><code>monitoring/rules/kgateway-alerts.yaml</code> — <a href="https://github.com/jconlon/ops-microk8s/issues/173">#173</a></td>
     </tr>
     <tr>
+      <td><code>KgatewayXdsDisconnected</code></td>
+      <td>A kgateway proxy has lost its xDS connection to the controller, or never reported one (duration: see rule): new routes and certificate renewals stop reaching the gateway</td>
+      <td><span class="badge badge-yellow">warning</span></td>
+      <td><code>monitoring/rules/kgateway-alerts.yaml</code> — <a href="https://github.com/jconlon/ops-microk8s/issues/176">#176</a>, see also <a href="networking.html">networking.html</a></td>
+    </tr>
+    <tr>
       <td><code>CertificateExpiringSoon</code></td>
       <td>A cert-manager Certificate expires in under 14 days (and at least 3), for 1h: renewal is failing</td>
       <td><span class="badge badge-yellow">warning</span></td>

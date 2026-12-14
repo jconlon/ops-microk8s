@@ -1027,15 +1027,15 @@ spec:
               done
               exit 1
     - name: kgateway-alert-rules-loaded
-      description: Prometheus has loaded the kgateway rule group with both alerts, healthy
+      description: Prometheus has loaded the kgateway rule group with all three alerts, healthy
       try:
         - script:
             timeout: 4m
             content: |
               check() {
-                curl -sfG --data-urlencode type=alert https://prometheus.verticon.com/api/v1/rules | python3 -c '
+                curl -sfG --max-time 10 --data-urlencode type=alert https://prometheus.verticon.com/api/v1/rules | python3 -c '
               import json, sys
-              want = ["KgatewayProxyMetricsAbsent", "KgatewayWebsocketUpgradeRejected"]
+              want = ["KgatewayProxyMetricsAbsent", "KgatewayWebsocketUpgradeRejected", "KgatewayXdsDisconnected"]
               groups = [g for g in json.load(sys.stdin)["data"]["groups"] if g["name"] == "kgateway"]
               if not groups:
                   sys.exit("FAIL: rule group kgateway not loaded")
@@ -1061,8 +1061,9 @@ spec:
       description: >-
         The alert expressions evaluate against live data: the websocket-rejected expression
         runs without error (it normally returns nothing; the result count is printed, not
-        asserted, because a real refusal is not a test failure here), and the metrics-absent expression
-        returns nothing (envoy_server_live is present). Queries only; no alert is created.
+        asserted, because a real refusal is not a test failure here), the metrics-absent expression
+        returns nothing (envoy_server_live is present), and the xDS-disconnected expression (#176)
+        returns nothing (every proxy reports connected_state 1). Queries only; no alert is created.
       try:
         - script:
             timeout: 4m
@@ -1072,7 +1073,7 @@ spec:
               PROM=https://prometheus.verticon.com
               # Prints the number of result series; fails if the query errors.
               count() {
-                curl -sfG --data-urlencode "query=$1" "$PROM/api/v1/query" | python3 -c '
+                curl -sfG --max-time 10 --data-urlencode "query=$1" "$PROM/api/v1/query" | python3 -c '
               import json, sys
               d = json.load(sys.stdin)
               assert d["status"] == "success", d
@@ -1086,6 +1087,9 @@ spec:
                 N=$(count 'absent(envoy_server_live{namespace="kgateway-system"})') \
                   || { echo "FAIL metrics-absent expression: query failed"; return 1; }
                 if [ "$N" = "0" ]; then echo "PASS metrics-absent expression is empty (envoy_server_live present)"; else echo "FAIL metrics-absent expression returns $N series: envoy_server_live is missing"; FAILED=1; fi
+                N=$(count 'envoy_control_plane_connected_state{namespace="kgateway-system"} == 0 or (envoy_server_live{namespace="kgateway-system"} unless on(namespace, pod) envoy_control_plane_connected_state{namespace="kgateway-system"})') \
+                  || { echo "FAIL xds-disconnected expression: query failed"; return 1; }
+                if [ "$N" = "0" ]; then echo "PASS xds-disconnected expression is empty (every proxy connected)"; else echo "FAIL xds-disconnected expression returns $N series: a proxy is disconnected or connected_state is not scraped"; FAILED=1; fi
                 return $FAILED
               }
               for TRY in 1 2 3 4 5 6; do
@@ -1290,3 +1294,246 @@ spec:
                 [ "$TRY" -lt 7 ] && { echo "retry $TRY/7 in 20s"; sleep 20; }
               done
               exit 1
+    # --- Issue #176: NetworkPolicy limits the kgateway controller (xDS 9977) --------------
+    # Order: kgateway-controller-service-targetports passes before and after the deploy.
+    # kgateway-controller-networkpolicy-present and kgateway-controller-ports-not-reachable fail
+    # until kgateway-gitops/resources/networkpolicy-controller.yaml is pushed and synced
+    # (kgateway-resources); kgateway-proxy-xds-connected fails until the PodMonitor keep-list
+    # change (same app) is scraped. kgateway-xds-stream-after-policy comes last: it only warns.
+    # Never an xDS client: 9977 gets a TCP connect with no bytes sent, nothing else.
+    - name: kgateway-controller-service-targetports
+      description: >-
+        The kgateway controller Service targetPorts and the controller container ports are still
+        exactly 9977, 9093 and 9092, the numbers the NetworkPolicy uses (#176). A kgateway upgrade
+        that renumbers xDS would otherwise cut the proxy off at its next reconnect.
+      try:
+        - script:
+            content: |
+              TP=$(kubectl get svc kgateway -n kgateway-system -o jsonpath='{.spec.ports[*].targetPort}' | tr ' ' '\n' | sort -n | paste -sd' ')
+              [ "$TP" = "9092 9093 9977" ] || { echo "FAIL: Service kgateway targetPorts are '$TP', expected '9092 9093 9977'; update networkpolicy-controller.yaml"; exit 1; }
+              CP=$(kubectl get pod -n kgateway-system -l kgateway=kgateway,app.kubernetes.io/component=controller \
+                -o jsonpath='{range .items[*]}{range .spec.containers[*].ports[*]}{.containerPort}{"\n"}{end}{end}' | sort -un | paste -sd' ')
+              [ "$CP" = "9092 9093 9977" ] || { echo "FAIL: controller container ports are '$CP', expected '9092 9093 9977'; update networkpolicy-controller.yaml"; exit 1; }
+              echo "PASS: Service kgateway targetPorts and controller container ports are 9092 9093 9977"
+    - name: kgateway-controller-networkpolicy-present
+      description: >-
+        NetworkPolicy kgateway-controller-ingress selects the controller pods (and not the proxy),
+        is Ingress-only, allows 9977 only from kgateway=kube-gateway pods in kgateway-system and
+        9093 from every source, and has no rule for 9092 (#176)
+      try:
+        - assert:
+            resource:
+              apiVersion: networking.k8s.io/v1
+              kind: NetworkPolicy
+              metadata:
+                name: kgateway-controller-ingress
+                namespace: kgateway-system
+              spec:
+                podSelector:
+                  matchLabels:
+                    kgateway: kgateway
+                    app.kubernetes.io/component: controller
+                policyTypes:
+                  - Ingress
+        - script:
+            content: |
+              kubectl get networkpolicy kgateway-controller-ingress -n kgateway-system -o json | python3 -c '
+              import json, sys
+              rules = json.load(sys.stdin)["spec"].get("ingress", [])
+              def ports(r):
+                  return sorted((p.get("protocol", "TCP"), p.get("port")) for p in r.get("ports", []))
+              xds = [r for r in rules if ports(r) == [("TCP", 9977)]]
+              health = [r for r in rules if ports(r) == [("TCP", 9093)]]
+              fail = []
+              if len(rules) != 2:
+                  fail.append("expected 2 ingress rules, got %d" % len(rules))
+              if any(not r.get("ports") for r in rules):
+                  fail.append("a rule without ports opens every port")
+              if any(p.get("port") in (9092, "metrics") for r in rules for p in r.get("ports", [])):
+                  fail.append("a rule opens 9092")
+              want = [{"podSelector": {"matchLabels": {"kgateway": "kube-gateway"}}}]
+              if len(xds) != 1 or xds[0].get("from") != want:
+                  fail.append("9977 rule does not allow exactly kgateway=kube-gateway pods in this namespace: %s" % (xds[0].get("from") if xds else "missing"))
+              if len(health) != 1 or health[0].get("from"):
+                  fail.append("no 9093 rule open to all sources (it must have no from)")
+              if fail:
+                  sys.exit("FAIL: " + "; ".join(fail))
+              print("PASS: 9977 only from kgateway=kube-gateway, 9093 open, no 9092 rule")' || exit 1
+              # Build the label selector from the live policy (not from the expected labels), list
+              # the pods it selects in its namespace, and check none is a proxy and >= 1 is the
+              # controller.
+              SELECTOR=$(kubectl get networkpolicy kgateway-controller-ingress -n kgateway-system -o json | python3 -c '
+              import json, sys
+              ps = json.load(sys.stdin)["spec"].get("podSelector", {})
+              if ps.get("matchExpressions"):
+                  sys.exit("FAIL: podSelector uses matchExpressions; this check only handles matchLabels")
+              ml = ps.get("matchLabels") or {}
+              if not ml:
+                  sys.exit("FAIL: podSelector is empty; the policy selects every pod in kgateway-system")
+              print(",".join("%s=%s" % kv for kv in sorted(ml.items())))') || exit 1
+              kubectl get pod -n kgateway-system -l "$SELECTOR" -o json | SELECTOR="$SELECTOR" python3 -c '
+              import json, os, sys
+              pods = json.load(sys.stdin)["items"]
+              def name(p): return p["metadata"]["name"]
+              def labels(p): return p["metadata"].get("labels") or {}
+              proxies = [name(p) for p in pods
+                         if labels(p).get("gateway.networking.k8s.io/gateway-name") == "cluster-gateway"
+                         or labels(p).get("kgateway") == "kube-gateway"]
+              ctrl = [name(p) for p in pods
+                      if labels(p).get("kgateway") == "kgateway"
+                      and labels(p).get("app.kubernetes.io/component") == "controller"]
+              if proxies:
+                  sys.exit("FAIL: the live policy selector %s selects proxy pod(s): %s" % (os.environ["SELECTOR"], " ".join(proxies)))
+              if not ctrl:
+                  sys.exit("FAIL: the live policy selector %s matches no controller pod" % os.environ["SELECTOR"])
+              print("PASS: live selector %s matches controller pod(s) %s and no proxy pod" % (os.environ["SELECTOR"], " ".join(ctrl)))'
+    - name: kgateway-controller-ports-not-reachable
+      description: >-
+        Controller ports 9977 and 9092 are not reachable from the chainsaw host, checked per
+        controller pod IP after a positive control GET :9093/readyz from the same host; pods on
+        the runner's own node are skipped with a WARN line (#176)
+      try:
+        - script:
+            content: |
+              # Calico always lets a host reach its own local pods, so a pod on this node is
+              # skipped. Calico Deny DROPS packets, so only a timeout proves the policy blocked a
+              # port; a refusal (RST) means the packet got through the policy to a closed port.
+              # 9092: GET only; PASS only on curl exit 28 (timeout); exit 7 (refused) or any HTTP
+              # answer is a FAIL. 9977: a TCP connect that sends no bytes (python socket, closed
+              # at once), never an xDS/gRPC request; PASS only on socket.timeout. The positive
+              # control (GET :9093/readyz, open to every source) must answer 200 first, so a
+              # timeout on 9977/9092 means the policy dropped it, not that the pod IP is
+              # unreachable.
+              REACHED="port reached but closed/open: policy not enforced or controller not listening"
+              SELF=$(hostname -s)
+              PODS=$(kubectl get pod -n kgateway-system -l kgateway=kgateway,app.kubernetes.io/component=controller \
+                -o jsonpath='{range .items[*]}{.metadata.name} {.spec.nodeName} {.status.podIP}{"\n"}{end}')
+              [ -n "$PODS" ] || { echo "FAIL: no kgateway controller pods found"; exit 1; }
+              CHECKED=0; FAIL=0
+              while read -r NAME NODE IP; do
+                [ -n "$NAME" ] || continue
+                if [ "$NODE" = "$SELF" ]; then
+                  echo "Skipped $NAME: on the runner's node ($NODE), where host-to-pod traffic is always allowed"
+                  continue
+                fi
+                [ -n "$IP" ] || { echo "FAIL $NAME: no pod IP"; FAIL=1; continue; }
+                CTRL=$(curl -s -o /dev/null -w '%{http_code}' --connect-timeout 5 --max-time 8 "http://$IP:9093/readyz" || true)
+                if [ "$CTRL" != "200" ]; then
+                  echo "FAIL $NAME ($NODE): positive control GET :9093/readyz got HTTP $CTRL from $SELF; pod IP unreachable, controller not ready, or the 9093 rule drops non-local sources"; FAIL=1
+                  continue
+                fi
+                CHECKED=$((CHECKED + 1))
+                RC=0
+                CODE=$(curl -s -o /dev/null -w '%{http_code}' --connect-timeout 5 --max-time 8 "http://$IP:9092/metrics") || RC=$?
+                if [ "$RC" -eq 28 ]; then
+                  echo "PASS $NAME ($NODE): 9092 not reachable from $SELF (connect timed out: dropped)"
+                elif [ "$RC" -eq 7 ]; then
+                  echo "FAIL $NAME ($NODE): 9092 connection refused from $SELF; $REACHED"; FAIL=1
+                else
+                  echo "FAIL $NAME ($NODE): 9092 curl exit $RC, HTTP $CODE from $SELF; $REACHED"; FAIL=1
+                fi
+                # Exit 0 = timed out (dropped), 2 = refused, 3 = connected, 4 = other error.
+                R9977=0
+                IP="$IP" python3 -c '
+              import os, socket, sys
+              try:
+                  socket.create_connection((os.environ["IP"], 9977), timeout=5).close()
+              except socket.timeout:
+                  sys.exit(0)
+              except ConnectionRefusedError:
+                  sys.exit(2)
+              except OSError as e:
+                  print("9977 connect error: %s" % e)
+                  sys.exit(4)
+              sys.exit(3)' || R9977=$?
+                case "$R9977" in
+                  0) echo "PASS $NAME ($NODE): :9093 answered HTTP $CTRL, TCP connect to 9977 timed out (dropped) from $SELF" ;;
+                  2) echo "FAIL $NAME ($NODE): TCP connect to 9977 refused from $SELF; $REACHED"; FAIL=1 ;;
+                  3) echo "FAIL $NAME ($NODE): TCP connect to 9977 succeeded from $SELF; $REACHED"; FAIL=1 ;;
+                  *) echo "FAIL $NAME ($NODE): TCP connect to 9977 from $SELF failed without a timeout (exit $R9977); blocking not proven"; FAIL=1 ;;
+                esac
+              done <<EOF
+              $PODS
+              EOF
+              if [ "$CHECKED" -eq 0 ] && [ "$FAIL" -eq 0 ]; then
+                echo "WARN: skipped — every controller pod is on $SELF; enforcement not checked"
+              fi
+              exit $FAIL
+    - name: kgateway-proxy-xds-connected
+      description: >-
+        Every cluster-gateway proxy pod still has its xDS stream to the controller: a fresh
+        (< 45 s old) envoy_control_plane_connected_state == 1 sample and
+        envoy_cluster_upstream_cx_active{envoy_cluster_name="xds_cluster"} >= 1 (#176). Prints a
+        WARN (no failure) if an LDS/CDS update was ever rejected. Retries for 2 min. Queries only.
+      try:
+        - script:
+            # Worst case ~270 s (7 tries x 2 queries x 10 s + 6 x 20 s sleeps + the rejected
+            # query); 5m lets a hung Prometheus end in this step's own FAIL lines.
+            timeout: 5m
+            content: |
+              PROM=https://prometheus.verticon.com
+              PODS=$(kubectl get pod -n kgateway-system -l gateway.networking.k8s.io/gateway-name=cluster-gateway -o jsonpath='{.items[*].metadata.name}')
+              [ -n "$PODS" ] || { echo "no cluster-gateway pods found"; exit 1; }
+              # Prints the pods returned by a query, one line; fails if the query errors.
+              pods() {
+                curl -sfG --max-time 10 --data-urlencode "query=$1" "$PROM/api/v1/query" | python3 -c '
+              import json, sys
+              d = json.load(sys.stdin)
+              assert d["status"] == "success", d
+              print(" ".join(sorted({r["metric"].get("pod", "?") for r in d["data"]["result"]})))'
+              }
+              missing() {  # pods in $PODS not in $1
+                for P in $PODS; do case " $1 " in *" $P "*) ;; *) printf '%s ' "$P";; esac; done
+              }
+              check() {
+                FAILED=0
+                GOT=$(pods 'envoy_control_plane_connected_state{namespace="kgateway-system"} == 1 and (time() - timestamp(envoy_control_plane_connected_state{namespace="kgateway-system"})) < 45') \
+                  || { echo "FAIL connected_state query failed"; return 1; }
+                M=$(missing "$GOT")
+                if [ -z "$M" ]; then echo "PASS fresh connected_state == 1 for $GOT"; else echo "FAIL no fresh connected_state == 1 sample for: $M"; FAILED=1; fi
+                GOT=$(pods 'envoy_cluster_upstream_cx_active{namespace="kgateway-system",envoy_cluster_name="xds_cluster"} >= 1') \
+                  || { echo "FAIL xds_cluster cx_active query failed"; return 1; }
+                M=$(missing "$GOT")
+                if [ -z "$M" ]; then echo "PASS xds_cluster cx_active >= 1 for $GOT"; else echo "FAIL xds_cluster cx_active < 1 or absent for: $M"; FAILED=1; fi
+                return $FAILED
+              }
+              OK=1
+              for TRY in 1 2 3 4 5 6 7; do
+                check && { OK=0; break; }
+                [ "$TRY" -lt 7 ] && { echo "retry $TRY/7 in 20s"; sleep 20; }
+              done
+              # The *_rejected counters exist only after a first rejection (usedonly); a past
+              # rejection is not a failure here, but say so.
+              REJ=$(pods 'envoy_listener_manager_lds_update_rejected{namespace="kgateway-system"} > 0 or envoy_cluster_manager_cds_update_rejected{namespace="kgateway-system"} > 0' || echo "?")
+              [ -z "$REJ" ] || echo "WARN: proxy rejected an xDS (LDS/CDS) update since its start: $REJ (check the controller logs)"
+              exit $OK
+    - name: kgateway-xds-stream-after-policy
+      description: >-
+        Honesty check (#176): the proxy's existing xDS stream survives a new NetworkPolicy through
+        conntrack, so the steps above prove a NEW connection is admitted only if the controller
+        or a proxy pod started after the policy was created. Prints PASS if so, else a WARN (no
+        failure); the release forces a reconnect (rollout restart of deploy/kgateway). Read-only.
+      try:
+        - script:
+            content: |
+              CREATED=$(kubectl get networkpolicy kgateway-controller-ingress -n kgateway-system -o jsonpath='{.metadata.creationTimestamp}') \
+                || { echo "FAIL: NetworkPolicy kgateway-controller-ingress not found"; exit 1; }
+              # A container restart inside an existing pod also opens a new stream, so compare the
+              # pod startTime and every running container's startedAt.
+              kubectl get pod -n kgateway-system -l 'kgateway in (kgateway,kube-gateway)' -o json \
+                | CREATED="$CREATED" python3 -c '
+              import json, os, sys
+              created = os.environ["CREATED"]
+              newer = []
+              for p in json.load(sys.stdin)["items"]:
+                  st = p.get("status", {})
+                  # RFC 3339 UTC timestamps from the API server compare correctly as strings.
+                  times = [st.get("startTime") or ""] + [
+                      (c.get("state", {}).get("running") or {}).get("startedAt") or ""
+                      for c in st.get("containerStatuses", [])]
+                  if max(times) > created:
+                      newer.append(p["metadata"]["name"])
+              if newer:
+                  print("PASS: started or restarted after the policy (%s): %s; the current xDS stream was opened under it" % (created, " ".join(newer)))
+              else:
+                  print("WARN: xDS stream predates the policy; admission of a new connection not proven (policy created %s; every controller and proxy pod and container is older)" % created)'

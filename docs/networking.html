@@ -361,7 +361,9 @@ Static files on mullet's local disk (no Kubernetes involved at all)
   <strong>Proxy metrics and alerting (<a href="https://github.com/jconlon/ops-microk8s/issues/173">#173</a>).</strong>
   PodMonitor <code>kgateway-system/cluster-gateway-proxy</code> (<code>kgateway-gitops/resources/podmonitor-gateway-proxy.yaml</code>,
   ArgoCD app <code>kgateway-resources</code>) scrapes the Envoy proxy on port <code>http-monitoring</code> (9091,
-  <code>/metrics</code>) every 30 s; a keep-list leaves about 200 series. Port 80 and every 443 filter chain share the
+  <code>/metrics</code>) every 30 s; a keep-list leaves about 211 series, including the xDS-health series
+  <code>envoy_control_plane_connected_state</code> and the LDS/CDS update counters
+  (<a href="https://github.com/jconlon/ops-microk8s/issues/176">#176</a>). Port 80 and every 443 filter chain share the
   stat prefix <code>http</code>, so the <code>envoy_http_downstream_*</code> counters are gateway-wide, with no split by
   listener or hostname. Per-backend stats are <code>envoy_cluster_upstream_*</code> by <code>envoy_cluster_name</code>
   (<code>kube_&lt;ns&gt;_&lt;svc&gt;_&lt;port&gt;</code>). PrometheusRule <code>monitoring/kgateway-alerts</code>
@@ -372,6 +374,7 @@ Static files on mullet's local disk (no Kubernetes involved at all)
   <tbody>
     <tr><td><code>KgatewayWebsocketUpgradeRejected</code></td><td>warning</td><td>any websocket upgrade refused (403) in the last 30 min, a single one included, also on a newly started proxy pod: the websocket ListenerPolicy is missing, detached or no longer applied (e.g. after a kgateway upgrade)</td></tr>
     <tr><td><code>KgatewayProxyMetricsAbsent</code></td><td>warning</td><td>no proxy metrics for 30 min (proxy down or scrape broken, so the alert above cannot fire)</td></tr>
+    <tr><td><code>KgatewayXdsDisconnected</code></td><td>warning</td><td>a proxy has had no xDS connection to the kgateway controller for a few minutes, or has never reported one (#176): it keeps serving its last config, but new routes and certificate renewals stop reaching it</td></tr>
   </tbody>
 </table>
 <p>Useful queries in Grafana Explore (Prometheus datasource, Code mode):</p>
@@ -381,12 +384,13 @@ Static files on mullet's local disk (no Kubernetes involved at all)
     <tr><td><code>increase(envoy_http_downstream_rq_ws_on_non_ws_route{envoy_http_conn_manager_prefix="http"}[1h])</code></td><td>refused websocket upgrades (should be 0)</td></tr>
     <tr><td><code>envoy_http_downstream_cx_upgrades_active{envoy_http_conn_manager_prefix="http"}</code></td><td>open websocket connections</td></tr>
     <tr><td><code>increase(envoy_http_downstream_cx_upgrades_total{envoy_http_conn_manager_prefix="http"}[15m])</code></td><td>websocket upgrades accepted</td></tr>
+    <tr><td><code>envoy_control_plane_connected_state</code></td><td>1 per proxy while its xDS stream to the controller is up</td></tr>
     <tr><td><code>envoy_cluster_upstream_rq_xx</code>, <code>envoy_cluster_upstream_rq_time_sum</code> / <code>_count</code> by <code>envoy_cluster_name</code></td><td>per-backend status classes and mean latency</td></tr>
   </tbody>
 </table>
 <p>
   <code>just test-suite kgateway</code> checks the PodMonitor, that the target is up for every proxy pod, that
-  <code>envoy_http_downstream_cx_upgrades_total</code> is scraped, and that both rules are loaded and evaluate.
+  <code>envoy_http_downstream_cx_upgrades_total</code> is scraped, and that the three rules are loaded and evaluate.
   Envoy exports a counter only after its first increment, so an absent series is normal.
 </p>
 <div class="callout callout-warn">
@@ -404,8 +408,7 @@ Static files on mullet's local disk (no Kubernetes involved at all)
   <code>/stats</code>, <code>/ready</code>) is allowed only from the Prometheus pod in <code>monitoring</code>, matched
   by its labels. Everything else, including readiness port 8082, is denied; kubelet probes still work because Calico
   always lets a host reach its own pods. The 9091 listener answers GET only, so POST and PUT never reach Envoy admin.
-  Egress is not restricted. The kgateway controller pod (9977 xDS, 9092 metrics) is not covered:
-  <a href="https://github.com/jconlon/ops-microk8s/issues/176">#176</a>.
+  Egress is not restricted. The kgateway controller pod has its own policy (below).
 </p>
 <div class="callout callout-warn">
   <strong>New listener port = policy change.</strong> NetworkPolicy ports are the pod's container ports after DNAT.
@@ -414,7 +417,8 @@ Static files on mullet's local disk (no Kubernetes involved at all)
   number black-holes every HTTP(S) service, so deploy policy changes at a quiet time. Rollback is a git revert; the
   emergency runbook (kubectl only, since the argocd CLI and UI go through this gateway: remove auto-sync on
   <code>kgateway-apps</code> first, then <code>kgateway-resources</code>, delete the policy, revert and push, restore
-  with <code>kubectl apply -f argoCD-apps/kgateway-apps.yaml</code>) is in the policy's header comment.
+  with <code>kubectl apply -f argoCD-apps/kgateway-apps.yaml</code> only once the revert is on origin/main) is in the
+  policy's header comment.
 </div>
 <div class="callout callout-warn">
   <strong>Accepted exceptions (#174).</strong> The host network of the proxy pod's node (kubelet and hostNetwork pods
@@ -427,6 +431,34 @@ Static files on mullet's local disk (no Kubernetes involved at all)
   (after a positive control on port 80; skipped with a warning if the proxy runs on that host's node), that the 9091
   routes still accept GET only, that every proxy pod is Ready, and that Prometheus still scrapes every proxy pod
   under the policy.
+</p>
+<p>
+  <strong>Controller NetworkPolicy (<a href="https://github.com/jconlon/ops-microk8s/issues/176">#176</a>).</strong>
+  NetworkPolicy <code>kgateway-system/kgateway-controller-ingress</code>
+  (<code>kgateway-gitops/resources/networkpolicy-controller.yaml</code>, app <code>kgateway-resources</code>, Ingress
+  only) selects the kgateway controller pod. TCP 9977 (xDS) is allowed only from pods labelled
+  <code>kgateway: kube-gateway</code> in <code>kgateway-system</code>, which are the Gateway proxies. TCP 9093
+  (<code>/readyz</code>) is open to every source. TCP 9092 (metrics, not scraped) has no rule, so nothing reaches it.
+  The controller sends TLS key material to the proxy over plaintext xDS; under #144 any pod can obtain it anyway, so
+  this policy is defence in depth until #144. Accepted exceptions are the same kind as for the proxy: the host
+  network of the controller pod's node (it moves with the pod) and any pod created in <code>kgateway-system</code>
+  with the proxy label.
+</p>
+<div class="callout callout-warn">
+  <strong>Prove controller policy changes with a forced reconnect.</strong> Calico conntrack keeps the proxy's
+  existing xDS stream through a new or changed policy, so a wrong policy fails only at the next reconnect, possibly
+  days later and quietly: the proxy keeps serving its last config, but new routes and certificate renewals stop
+  reaching it. After any change to this policy syncs, run
+  <code>kubectl rollout restart deploy/kgateway -n kgateway-system</code> at a quiet time (proxies keep serving), then
+  <code>just test-suite kgateway</code>. A new or renumbered xDS port must be updated in the policy in the same change;
+  the test fails if the controller ports are not exactly 9092, 9093 and 9977. Rollback is a git revert; the
+  kubectl-only emergency runbook is in the policy's header comment.
+</div>
+<p>
+  <code>just test-suite kgateway</code> checks the controller ports, that the policy's live selector picks the
+  controller and no proxy pod, that 9977 and 9092 are dropped from the test host (after a positive control on 9093;
+  skipped with a warning if the controller runs on that host's node), that every proxy reports a fresh
+  <code>connected_state</code> of 1, and warns if a proxy's xDS stream predates the policy.
 </p>
 
 <table>
@@ -443,6 +475,7 @@ Static files on mullet's local disk (no Kubernetes involved at all)
     <tr><td>Cert alert rules (git)</td><td><code>monitoring/rules/cert-manager-alerts.yaml</code></td></tr>
     <tr><td>Proxy PodMonitor</td><td><code>kubectl get podmonitor cluster-gateway-proxy -n kgateway-system</code></td></tr>
     <tr><td>Proxy NetworkPolicy</td><td><code>kubectl get networkpolicy cluster-gateway-proxy-ingress -n kgateway-system</code></td></tr>
+    <tr><td>Controller NetworkPolicy</td><td><code>kubectl get networkpolicy kgateway-controller-ingress -n kgateway-system</code></td></tr>
     <tr><td>Gateway alert rules (git)</td><td><code>monitoring/rules/kgateway-alerts.yaml</code></td></tr>
   </tbody>
 </table>
