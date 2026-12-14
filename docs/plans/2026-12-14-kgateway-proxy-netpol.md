@@ -53,6 +53,6 @@ Only the Prometheus pods in `monitoring` can reach the `cluster-gateway` proxy's
 - [x] reviewer + auditor
 - [x] coder: review follow-ups
 - [x] documenter
-- [ ] release Phase 1 (commit)
-- [ ] gate: user confirms push
-- [ ] release Phase 2 (push, sync, verify)
+- [x] release Phase 1 (commit b02237b)
+- [x] gate: user confirms push (2026-12-14)
+- [x] release Phase 2 (push b02237b, sync, verify): `kgateway-resources` Synced + Healthy at b02237b, no OutOfSync resources; NetworkPolicy `kgateway-system/cluster-gateway-proxy-ingress` present. Smoke test right after sync (GET from mullet): grafana, argocd and prometheus `/-/healthy` all 200, `http://grafana` 301. `just test-suite kgateway` PASS, including all #174 steps (9091 not reachable from mullet, scrape still works under the policy; no WARN skip). Prometheus: target up=1 for the one proxy pod; `KgatewayProxyMetricsAbsent` and `KgatewayWebsocketUpgradeRejected` inactive. Follow-up: #176 (controller policy)
