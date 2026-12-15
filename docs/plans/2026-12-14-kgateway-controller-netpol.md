@@ -53,6 +53,6 @@ Reviewer and auditor: no blocking findings. Applied:
 - [x] coder: implement
 - [x] reviewer + auditor (no blocking findings; follow-ups applied above)
 - [x] documenter (CLAUDE.md, docs/networking.html, docs/notifications.html, .claude/skills/kgateway/SKILL.md)
-- [ ] release Phase 1 (commit)
-- [ ] gate: user confirms push
-- [ ] release Phase 2 (push, sync, verify)
+- [x] release Phase 1 (commit ac23f90)
+- [x] gate: user confirmed push and `kubectl rollout restart deploy/kgateway` (2026-12-14)
+- [x] release Phase 2 (push ac23f90, sync, forced xDS reconnect, verify). `kgateway-resources` and `cluster-rules` Synced + Healthy at ac23f90, no OutOfSync resources; NetworkPolicy `kgateway-controller-ingress` present. Smoke test (GET from mullet) 200 before and after the restart. Controller restarted: `kgateway-68d8f9c495-jkm54` replaced by `kgateway-6ff8cc8b78-vbqqk` (rollout successful, Ready). Proxy `cluster-gateway-5cf94db877-cqqcp` reconnected: the proxy admin stat `control_plane.connected_state` = 1, and Prometheus shows `xds_cluster` cx_active = 1 on a fresh sample (about 10 s after the rollout). `just test-suite kgateway` PASS (1 test, 0 failed). `kgateway-xds-stream-after-policy` and `kgateway-proxy-xds-connected` PASS. `kgateway-controller-ports-not-reachable` printed WARN (skip): the controller pod is on mullet, the runner's node, so enforcement was not checked. The "PASS, not WARN" expectation did not hold. Follow-up: #144 (real fix)
