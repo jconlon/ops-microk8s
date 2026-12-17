@@ -205,6 +205,106 @@ spec:
               [ -n "$CLOSED" ] || { echo "FAIL: no node proved 32056 closed (all inconclusive:$UNSURE)"; exit 1; }
               echo "NodePort 32056 refused on:$CLOSED${UNSURE:+ (inconclusive:$UNSURE)}"
 
+    - name: argo-server-networkpolicy-present
+      description: >-
+        NetworkPolicy argo-server-ingress selects the argo-server pod, is Ingress-only and allows
+        exactly TCP 2746 from the cluster-gateway proxy pods in kgateway-system (#155)
+      try:
+        - assert:
+            resource:
+              apiVersion: networking.k8s.io/v1
+              kind: NetworkPolicy
+              metadata:
+                name: argo-server-ingress
+                namespace: argo-workflows
+              spec:
+                podSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: argo-workflows-server
+                policyTypes:
+                  - Ingress
+        - script:
+            content: |
+              kubectl get networkpolicy argo-server-ingress -n argo-workflows -o json | python3 -c '
+              import json, sys
+              rules = json.load(sys.stdin)["spec"].get("ingress", [])
+              want_from = [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kgateway-system"}},
+                            "podSelector": {"matchLabels": {"gateway.networking.k8s.io/gateway-name": "cluster-gateway"}}}]
+              fail = []
+              if len(rules) != 1:
+                  fail.append("expected 1 ingress rule, got %d" % len(rules))
+              else:
+                  ports = sorted((p.get("protocol", "TCP"), p.get("port")) for p in rules[0].get("ports", []))
+                  if ports != [("TCP", 2746)]:
+                      fail.append("ports are %s, want TCP 2746 only" % ports)
+                  if rules[0].get("from") != want_from:
+                      fail.append("from is %s, want only kgateway-system/cluster-gateway" % rules[0].get("from"))
+              if fail:
+                  sys.exit("FAIL: " + "; ".join(fail))
+              print("PASS: 2746 only from kgateway-system/cluster-gateway")'
+              # The live selector must pick exactly the argo-server pod(s), never the controller.
+              SEL=$(kubectl get pod -n argo-workflows -l app.kubernetes.io/name=argo-workflows-server \
+                -o jsonpath='{range .items[*]}{.metadata.labels.app\.kubernetes\.io/component}{"\n"}{end}' | sort -u)
+              [ "$SEL" = "server" ] || { echo "FAIL: policy selector matches components: ${SEL:-none}"; exit 1; }
+              echo "PASS: selector matches only the argo-server pod(s)"
+
+    - name: argo-server-port-2746
+      description: >-
+        argo-server's Service targetPort and container port are exactly 2746, the port the
+        NetworkPolicy allows; any renumbering fails closed here (#155)
+      try:
+        - script:
+            content: |
+              TP=$(kubectl get svc argo-workflows-server -n argo-workflows -o jsonpath='{range .spec.ports[*]}{.targetPort}{" "}{end}' | xargs)
+              CP=$(kubectl get deploy argo-workflows-server -n argo-workflows -o jsonpath='{range .spec.template.spec.containers[*].ports[*]}{.containerPort}{" "}{end}' | xargs)
+              [ "$CP" = "2746" ] || { echo "FAIL: container ports are '$CP', want 2746 (update networkpolicy-argo-server.yaml)"; exit 1; }
+              case "$TP" in 2746|web) ;; *) echo "FAIL: Service targetPort is '$TP', want 2746/web"; exit 1;; esac
+              echo "PASS: container port $CP, Service targetPort $TP"
+
+    - name: argo-server-2746-not-reachable
+      description: >-
+        argo-server answers through kgateway (positive control) but its pod IP on 2746 is not
+        reachable from the chainsaw host; a pod on the runner's own node is skipped with a
+        WARN line (#155)
+      try:
+        - script:
+            timeout: 60s
+            content: |
+              # Positive control: through the gateway the server must answer (any HTTP status but
+              # a 5xx; 000 or 5xx means the gateway cannot reach it, i.e. the policy blocks kgateway).
+              GW=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 \
+                --resolve workflows.verticon.com:443:192.168.0.224 https://workflows.verticon.com/ || true)
+              case "$GW" in 000|5*) echo "FAIL: via kgateway got HTTP $GW; the gateway cannot reach argo-server"; exit 1;; esac
+              echo "Positive control: via kgateway HTTP $GW"
+              # Calico always lets a host reach its own local pods, so a pod on this node is skipped.
+              # Dropped packets: curl times out and prints 000.
+              SELF=$(hostname -s)
+              PODS=$(kubectl get pod -n argo-workflows -l app.kubernetes.io/name=argo-workflows-server \
+                -o jsonpath='{range .items[*]}{.metadata.name} {.spec.nodeName} {.status.podIP}{"\n"}{end}')
+              [ -n "$PODS" ] || { echo "FAIL: no argo-server pods found"; exit 1; }
+              CHECKED=0; FAIL=0
+              while read -r NAME NODE IP; do
+                [ -n "$NAME" ] || continue
+                if [ "$NODE" = "$SELF" ]; then
+                  echo "Skipped $NAME: on the runner's node ($NODE), where host-to-pod traffic is always allowed"
+                  continue
+                fi
+                [ -n "$IP" ] || { echo "FAIL $NAME: no pod IP"; FAIL=1; continue; }
+                CODE=$(curl -s -o /dev/null -w '%{http_code}' --connect-timeout 5 --max-time 8 "http://$IP:2746/" || true)
+                CHECKED=$((CHECKED + 1))
+                if [ "$CODE" = "000" ]; then
+                  echo "PASS $NAME ($NODE): 2746 not reachable from $SELF (connection dropped)"
+                else
+                  echo "FAIL $NAME ($NODE): 2746 answered HTTP $CODE from $SELF; NetworkPolicy not enforced"; FAIL=1
+                fi
+              done <<EOF
+              $PODS
+              EOF
+              if [ "$CHECKED" -eq 0 ] && [ "$FAIL" -eq 0 ]; then
+                echo "WARN: skipped — every argo-server pod is on $SELF; enforcement not checked"
+              fi
+              exit $FAIL
+
     - name: argo-workflows-s3-credentials-exist
       description: argo-workflows-s3-credentials secret exists with non-empty access key
       try:
