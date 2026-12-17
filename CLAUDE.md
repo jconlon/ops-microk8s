@@ -217,6 +217,8 @@ uv pip install   # install packages into .venv
 python           # Python from devbox, venv active
 ```
 
+> **Pinned tools (#178)**: `devbox.lock` is committed, so every clone and worktree gets the same nixpkgs builds even for `@latest` packages. Upgrade tools only with `devbox update` (all) or `devbox update <pkg>`, and commit the `devbox.lock` diff as its own reviewable change; revert it to roll back. A package with no binary-cache build makes devbox compile it from source, which can fail (as kcat 1.7.1 did, #179): pin that package to a cached version in `devbox.json` instead.
+
 > **Python venv**: `VENV_DIR` is set to `.venv` in the repo root. The devbox `init_hook` activates it automatically if it exists. The `.venv/` directory is gitignored.
 
 ### Secret scanning (gitleaks, #163)
