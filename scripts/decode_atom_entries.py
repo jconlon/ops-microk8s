@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["fastavro==1.14.0"]
+# ///
 """Decode Avro entries mirrored from the Ceph `atom-entries` bucket.
 
 Each object in the bucket is a standalone Avro Object Container File (the
@@ -12,7 +16,11 @@ records are deduped by `vi_entry_id`, keeping the one with the latest
 `updated` timestamp.
 
 CLI usage (called from scripts/freshrss.nu):
-    decode_atom_entries.py <dir-of-mirrored-objects>
+    uv run --script decode_atom_entries.py <dir-of-mirrored-objects>
+
+The inline script metadata above declares fastavro, so `uv run --script`
+runs it in its own cached environment, whatever venv is active in the
+caller's shell (keep the pin in step with requirements.txt).
 
 Prints a JSON array of deduped, projected records to stdout, newest first.
 """
