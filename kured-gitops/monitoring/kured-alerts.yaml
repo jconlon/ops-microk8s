@@ -82,8 +82,8 @@ spec:
         # change falls between the two series) is not counted. kured reboots
         # a node at most once per nightly window, so 3 boots in 3 days is a
         # nightly loop (or repeated manual/crash reboots, also worth a look).
-        # Note: Prometheus retention is size-capped (40GiB, ~4 days of data in
-        # 2026-12), so the 3d window must stay below that.
+        # Note: Prometheus keeps ~14-15 days (retentionSize 100GB, #172); the
+        # 3d window must stay below the effective retention.
         - alert: KuredRebootLoop
           expr: sum by (node) (changes(node_boot_time_seconds{job="node-exporter"}[3d])) >= 3
           labels:
