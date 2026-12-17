@@ -1,0 +1,56 @@
+# Issue #155: only the kgateway proxy may reach argo-server on 2746.
+#
+# Since #152 argo-server is ClusterIP with --auth-mode=client, and the intended entry point is
+# https://workflows.verticon.com through kgateway (HTTPRoute argo-workflows/workflows). Without
+# this policy any pod in the cluster, and any node through a tunnel IP, can reach
+# argo-workflows-server.argo-workflows.svc:2746 (or the pod IP) directly. Defence in depth:
+# client mode still demands a bearer token, but the token check is then the only barrier.
+#
+# Allowed:
+# - TCP 2746 (container port "web") from the cluster-gateway proxy pods in kgateway-system only
+#   (namespaceSelector AND podSelector in the same "from" element). The allow is label-based, so
+#   it is only as strong as RBAC on pod creation in kgateway-system, i.e. only meaningful once
+#   #144 enforces RBAC.
+#
+# Nothing else calls argo-server: the argo CLI, `ops ci`, `just test-build-e2e` and the git-push
+# Sensor use kube mode (straight to the K8s API), and no ServiceMonitor/PodMonitor scrapes it.
+# Kubelet probes (GET :2746/) are NOT affected: Calico always allows a host to reach its own
+# local pods. Accepted exception (same as #167/#174): a process on the host network of the
+# argo-server pod's node (kubelet and hostNetwork pods such as calico-node, metallb speaker,
+# node-exporter, the Ceph CSI plugins) can still reach 2746. Other nodes and all other pods are
+# blocked.
+#
+# Egress is not restricted (policyTypes: Ingress only): argo-server needs the K8s API, DNS and
+# the artifact store. The workflow-controller pod is not selected and is out of scope.
+#
+# protocol: TCP is set so the source matches what the API server stores (#83).
+#
+# If an argo-workflows chart upgrade renumbers the server port, this policy black-holes the UI:
+# the test step argo-server-port-2746 in tests/argo-workflows fails closed on any port change.
+# Rollback: git revert + push (ArgoCD app argo-workflows-templates, automated prune). ArgoCD
+# itself does not depend on argo-server, so no emergency runbook is needed; in a hurry:
+#   kubectl delete networkpolicy -n argo-workflows argo-server-ingress
+# (selfHeal re-creates it from HEAD until the revert is on origin/main).
+# Verify after the sync: `just test-suite argo-workflows`.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: argo-server-ingress
+  namespace: argo-workflows
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: argo-workflows-server
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kgateway-system
+          podSelector:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: cluster-gateway
+      ports:
+        - protocol: TCP
+          port: 2746

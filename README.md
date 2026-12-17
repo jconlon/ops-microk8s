@@ -363,6 +363,8 @@ kubectl create secret generic harbor-s3-credentials \
 
 argo-server's Service `argo-workflows-server` is ClusterIP and runs with `--auth-mode=client`. The only way in is https://workflows.verticon.com through kgateway. The old plain-HTTP LoadBalancer `192.168.0.209:2746` (and NodePort 32056 on every node) is gone, and `.209` is free in the MetalLB pool. `http://workflows.verticon.com` redirects (301) to HTTPS, and responses carry an HSTS header — as on every kgateway host (#154).
 
+NetworkPolicy `argo-workflows/argo-server-ingress` (#155, `argo-workflows-gitops/templates/networkpolicy-argo-server.yaml`) admits TCP 2746 on the argo-server pod only from the kgateway proxy pods (`kgateway-system`, `gateway.networking.k8s.io/gateway-name: cluster-gateway`). Other pods and other nodes can no longer reach `argo-workflows-server.argo-workflows.svc:2746` or the pod IP directly; kubelet probes still work. Accepted exception: the host network of the argo-server pod's node (Calico always allows host → local pod). Rollback: git revert + push. `just test-suite argo-workflows` checks the policy, the 2746 port and that the pod IP is dropped from the test host.
+
 Every UI/API request needs `Authorization: Bearer <K8s token>`. To log in:
 
 ```bash
