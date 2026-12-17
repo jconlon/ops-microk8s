@@ -333,7 +333,7 @@ Unlike the other generators, this command never touches Postgres. freshrss-strea
 ops freshrss update-review
 ```
 
-**Prerequisites:** `kubectl` context must be pointing at the MicroK8s cluster (reads `kafka-connect-secret` in `kafka-system` — the same S3 credentials the `atom-entries-s3-sink` Kafka Connect connector uses); `mc` on `PATH` (provided by the global devbox environment, same as the Ceph sync scripts below); `scripts/decode_atom_entries.py`'s one-time dependency install, `uv pip install -r scripts/requirements.txt` (run `just test-freshrss-scripts` afterward to verify); `/home/jconlon/git/news/docs/` must exist.
+**Prerequisites:** `kubectl` context must be pointing at the MicroK8s cluster (reads `kafka-connect-secret` in `kafka-system` — the same S3 credentials the `atom-entries-s3-sink` Kafka Connect connector uses); `mc` on `PATH` (provided by the global devbox environment, same as the Ceph sync scripts below); `uv` on `PATH` (the decoder runs with `uv run --script`, which installs fastavro from the script's inline metadata into uv's cache, independent of the active venv; `uv pip install -r scripts/requirements.txt` is still needed for `just test-freshrss-scripts`); `/home/jconlon/git/news/docs/` must exist.
 
 #### freshrss update-feed
 

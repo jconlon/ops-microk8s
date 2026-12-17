@@ -332,7 +332,9 @@ def "main freshrss update-review" [
     with-env { MC_HOST_atomentries: $"https://($access_key):($secret_key)@s3.verticon.com" } {
         ^mc mirror --quiet $"atomentries/($bucket)/" $tmp_dir o> /dev/null
     }
-    let records = (^python3 scripts/decode_atom_entries.py $tmp_dir | from json)
+    # uv run --script reads the decoder's inline metadata (fastavro), so it
+    # works whichever venv the caller's shell has active (e.g. the news repo's).
+    let records = (^uv run --quiet --script scripts/decode_atom_entries.py $tmp_dir | from json)
     rm -r $tmp_dir
 
     if ($records | is-empty) {
