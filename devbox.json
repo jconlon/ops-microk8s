@@ -9,7 +9,7 @@
     "barman@latest",
     "teller@1.5.6",
     "kafkactl@latest",
-    "kcat@latest",
+    "kcat@1.7.0",
     "kyverno-chainsaw@0.1.9",
     "just@latest",
     "python@latest",
