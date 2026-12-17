@@ -12,7 +12,13 @@ prometheus:
           accessModes: ["ReadWriteOnce"]
           resources:
             requests:
-              storage: 100Gi
+              # 120Gi matches the live PVC, which was expanded in place from
+              # 100Gi (rook-ceph-block allows expansion). Keep this equal to the
+              # PVC so a recreated PVC is big enough for retentionSize below.
+              # Changing it makes the operator recreate the StatefulSet; the
+              # PVC itself is not resized (see prometheus-operator.dev
+              # docs/platform/storage, "Resizing volumes").
+              storage: 120Gi
 
     # Resource limits
     resources:
@@ -23,9 +29,14 @@ prometheus:
         cpu: 500m
         memory: 2Gi
 
-    # Retention policy - keep within 40Gi of 100Gi allocation
+    # Retention policy (#172). Ingest is ~6.8 GiB/day of blocks + WAL
+    # (2026-12-17: 38.3 GiB held 5.6 days under the old 40GB cap), so 15d
+    # needs ~103 GiB. 100GB (Prometheus reads GB as GiB) keeps ~14.5 days,
+    # with ~17 GiB headroom on the 117.6 GiB filesystem. If ingest grows, the
+    # size cap wins first: check (time() - prometheus_tsdb_lowest_timestamp_seconds)
+    # / 86400 and either trim cardinality or grow the PVC and this cap together.
     retention: 15d
-    retentionSize: 40GB
+    retentionSize: 100GB
 
     # Additional configuration for better performance
     walCompression: true

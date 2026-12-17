@@ -365,9 +365,10 @@ NVIDIA case run <code>lsinitramfs /boot/initrd.img-$(uname -r) | grep nvidia</co
 # afterwards:
 kubectl -n kube-system annotate ds kured weave.works/kured-node-lock-</pre>
 <div class="callout callout-warn">
-  <strong>Retention caveat.</strong> Prometheus retention is size-capped at 40GiB, so it actually
-  holds only about 4 days of data (although <code>retention.time</code> is 15d). The 3-day window
-  fits, but only just; if retention shrinks further, the alert undercounts boots.
+  <strong>Retention.</strong> Prometheus keeps about 14-15 days (<code>retentionSize</code> 100GB,
+  <code>retention.time</code> 15d, #172; under the old 40GiB cap it held only about 4-5 days). The
+  3-day window needs at least 3 days of data; if retention ever shrinks below that, the alert
+  undercounts boots.
 </div>
 
 <pre># Confirm the rules are loaded and healthy
