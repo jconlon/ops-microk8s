@@ -400,7 +400,7 @@ argo submit -n argo-workflows \
   -p revision=main              `# branch name, or full 40-hex SHA on a branch`
 ```
 
-Kaniko uses the `harbor-credentials` secret for Harbor authentication and caches layers to `registry.verticon.com/cache`.
+Kaniko uses the `harbor-credentials` secret for Harbor authentication and caches `RUN` layers in `registry.verticon.com/cache/kaniko` (Harbor project `cache`, one repo shared by all images, entries reused for two weeks). The path needs both a project and a repo: with only the project, Harbor answers 400 and Kaniko just logs a warning and builds without a cache (#150). `just test-build-e2e` checks the cache.
 
 **Hardening (issue #141, Release 1):**
 

@@ -9,6 +9,7 @@
 const CI_NS = "argo-workflows"
 const CI_GH_REPO = "jconlon/ops-microk8s"
 const HARBOR = "https://registry.verticon.com"
+const CI_CACHE_REPO = "cache/kaniko"   # must match --cache-repo in image-build-push (#150)
 
 # Basic auth for Harbor, taken from the harbor-credentials dockerconfigjson
 # secret already in the cluster, so no password goes on the command line.
@@ -97,9 +98,10 @@ def build-e2e-cleanup [wf: string, branch: string] {
 #   2. Wait           poll the workflow phase every 15s (default limit 15m);
 #                     dump the workflow logs on failure
 #   3. Verify image   Harbor API: the artifact exists; print its digest
-#   4. Verify cache   Harbor API: the 'cache' project has repositories. WARN, not
-#                     FAIL, when empty: Kaniko only caches RUN layers, so a bare
-#                     FROM produces no cache entries
+#   4. Verify cache   the build log has no cache upload error (Kaniko only WARNs
+#                     on one, so the workflow still succeeds), and the registry
+#                     lists tags in cache/kaniko (the test Dockerfile has a RUN
+#                     layer, so there is always one to cache). FAIL otherwise (#150)
 #   5. Delete image   remove the test artifact (WARN if the robot can't delete)
 #   6. Verify PR      a PR exists for the spec branch
 #   7. Cleanup        always runs, pass or fail: delete the Workflow, close the PR,
@@ -148,15 +150,24 @@ def "main ci build-e2e" [
         print $"PASS  image present in Harbor: ($digest)"
 
         # Step 4
-        print ">>> Verifying Kaniko layer cache populated in Harbor..."
-        let cache_count = (try {
-            http get -H $headers $"($HARBOR)/api/v2.0/projects/cache/repositories?page_size=100" | length
-        } catch { 0 })
-        if $cache_count > 0 {
-            print $"PASS  Kaniko cache populated: ($cache_count) repositor(if $cache_count == 1 { 'y' } else { 'ies' }) in registry.verticon.com/cache"
-        } else {
-            print "WARN  no cache repositories found — cache project may be empty on first build or --cache-repo not reachable"
+        print ">>> Verifying Kaniko layer cache..."
+        let logs = (^argo logs -n $CI_NS $wf | complete)
+        if $logs.exit_code != 0 or ($logs.stdout | is-empty) {
+            error make { msg: "could not read the workflow logs to check the Kaniko layer cache" }
         }
+        if ($logs.stdout | str contains "Error uploading layer to cache") {
+            error make { msg: "Kaniko could not upload a layer to its cache repo (see --cache-repo in image-build-push)" }
+        }
+        # Registry v2 API: the robot may pull/push here but not list the project's
+        # repositories through the Harbor API (403).
+        let cache_tags = (try {
+            http get -H $headers $"($HARBOR)/v2/($CI_CACHE_REPO)/tags/list" | get tags | default [] | length
+        } catch { 0 })
+        if $cache_tags == 0 {
+            error make { msg: $"no cached layers in ($CI_CACHE_REPO)" }
+        }
+        let hit = ($logs.stdout | str contains "Using caching version of cmd")
+        print $"PASS  Kaniko cache: ($cache_tags) layer tag\(s\) in ($CI_CACHE_REPO), no upload errors, this build (if $hit { 'reused a cached layer' } else { 'had no cache hit (expected on the first build)' })"
 
         # Step 5
         print ">>> Removing artifact from Harbor..."
