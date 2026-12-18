@@ -16,10 +16,9 @@ deploymentStrategy:
   type: Recreate
 
 service:
-  type: LoadBalancer
+  # ClusterIP: kgateway is the only external entry (#157)
+  type: ClusterIP
   port: 80
-  annotations:
-    metallb.universe.tf/loadBalancerIPs: "192.168.0.205"
 
 ingress:
   enabled: false

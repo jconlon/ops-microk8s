@@ -193,7 +193,7 @@ spec:
         - script:
             timeout: 60s
             content: |
-              PROM="http://192.168.0.202"
+              PROM="https://prometheus.verticon.com"
               # Rate of ingester_error drops per pod over last hour (entries/hour)
               RESULT=$(curl -sfG \
                 --data-urlencode 'query=rate(promtail_dropped_entries_total{reason="ingester_error"}[1h]) * 3600' \

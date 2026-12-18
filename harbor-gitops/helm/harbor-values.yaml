@@ -1,8 +1,8 @@
 expose:
-  type: loadBalancer
-  loadBalancer:
-    annotations:
-      metallb.universe.tf/loadBalancerIPs: "192.168.0.219"
+  # ClusterIP: kgateway is the only external entry (#157)
+  type: clusterIP
+  clusterIP:
+    name: harbor   # backend name in the registry HTTPRoute
     ports:
       httpPort: 80
       httpsPort: 443

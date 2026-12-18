@@ -200,3 +200,35 @@ spec:
               exit 1
             fi
             echo "PASS: no RollingUpdate Deployment mounts an RWO PVC"
+---
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: cluster-loadbalancer-allowlist
+spec:
+  description: Only approved Services have a LoadBalancer; HTTP services go through kgateway (#157)
+  timeouts:
+    exec: 60s
+  steps:
+  - name: loadbalancer-services-allowlisted
+    try:
+    - script:
+        content: |
+          set -u
+          # Raw TCP (no HTTPRoute possible), the gateway itself, and Loki (external Promtail, logcli).
+          ALLOW="kgateway-system/cluster-gateway loki/loki-gateway
+            kafka-system/kafka-kafka-0 kafka-system/kafka-kafka-1 kafka-system/kafka-kafka-2
+            kafka-system/kafka-kafka-external-bootstrap
+            postgresql-system/postgresql-primary postgresql-system/postgresql-readonly"
+          # Still to be retired (#157): they have consumers on the plain-HTTP IP. Remove when done.
+          PENDING="rook-ceph/rook-ceph-rgw-external apicurio-registry/apicurio-registry-external cosmo/cosmo-router"
+          SVCS=$(kubectl get svc -A -o json | jq -r '.items[] | select(.spec.type == "LoadBalancer") | "\(.metadata.namespace)/\(.metadata.name)"')
+          [ -n "$SVCS" ] || { echo "FAIL: cannot list LoadBalancer Services"; exit 1; }
+          FAIL=0
+          for s in $SVCS; do
+            if echo $ALLOW | tr ' ' '\n' | grep -qxF "$s"; then continue; fi
+            if echo $PENDING | tr ' ' '\n' | grep -qxF "$s"; then echo "PENDING #157: $s"; continue; fi
+            echo "FAIL: $s is a LoadBalancer; use ClusterIP + an HTTPRoute, or add it to ALLOW with a reason"; FAIL=1
+          done
+          [ "$FAIL" -eq 0 ] && echo "PASS: every LoadBalancer Service is allowlisted"
+          exit $FAIL

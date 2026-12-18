@@ -480,7 +480,7 @@
     <div class="svc-card-url">argocd.verticon.com</div>
     <div class="svc-card-desc">GitOps dashboard — all Helm deployments, application sync status, and rollback history. Every cluster resource is managed from here.</div>
     <span class="doc-card-tag tag-gitops">GitOps</span>
-    <div class="svc-card-ip">192.168.0.200</div>
+    <div class="svc-card-ip">kgateway 192.168.0.224</div>
   </a>
 
   <a href="https://workflows.verticon.com" class="svc-card" target="_blank" rel="noopener">
@@ -496,7 +496,7 @@
     <div class="svc-card-url">grafana.verticon.com</div>
     <div class="svc-card-desc">Metrics dashboards and log exploration. Covers cluster nodes, Ceph storage, PostgreSQL, Kafka, and all pod logs via Loki datasource.</div>
     <span class="doc-card-tag tag-monitoring">Monitoring</span>
-    <div class="svc-card-ip">192.168.0.201</div>
+    <div class="svc-card-ip">kgateway 192.168.0.224</div>
   </a>
 
   <a href="https://prometheus.verticon.com" class="svc-card" target="_blank" rel="noopener">
@@ -504,7 +504,7 @@
     <div class="svc-card-url">prometheus.verticon.com</div>
     <div class="svc-card-desc">Raw metrics explorer and PromQL query interface. Use for ad-hoc metric investigation and confirming scrape targets and rule evaluation.</div>
     <span class="doc-card-tag tag-monitoring">Monitoring</span>
-    <div class="svc-card-ip">192.168.0.202</div>
+    <div class="svc-card-ip">kgateway 192.168.0.224</div>
   </a>
 
   <a href="https://alertmanager.verticon.com" class="svc-card" target="_blank" rel="noopener">
@@ -512,7 +512,7 @@
     <div class="svc-card-url">alertmanager.verticon.com</div>
     <div class="svc-card-desc">Alert routing, grouping, and silencing. View active alerts and manage silences during maintenance windows.</div>
     <span class="doc-card-tag tag-monitoring">Monitoring</span>
-    <div class="svc-card-ip">192.168.0.203</div>
+    <div class="svc-card-ip">kgateway 192.168.0.224</div>
   </a>
 
   <a href="https://registry.verticon.com" class="svc-card" target="_blank" rel="noopener">
@@ -520,7 +520,7 @@
     <div class="svc-card-url">registry.verticon.com</div>
     <div class="svc-card-desc">Container image registry. All cluster images — including <code>ci-tools</code> and project images — are pushed here by Argo Workflows and pulled by Kubernetes.</div>
     <span class="doc-card-tag tag-registry">Registry</span>
-    <div class="svc-card-ip">192.168.0.219</div>
+    <div class="svc-card-ip">kgateway 192.168.0.224</div>
   </a>
 
   <a href="https://kafka.verticon.com" class="svc-card" target="_blank" rel="noopener">
@@ -528,7 +528,7 @@
     <div class="svc-card-url">kafka.verticon.com</div>
     <div class="svc-card-desc">Kafka management UI — browse topics, consumer groups, messages, and offsets. Includes schema registry integration.</div>
     <span class="doc-card-tag tag-ci">Messaging</span>
-    <div class="svc-card-ip">192.168.0.222</div>
+    <div class="svc-card-ip">kgateway 192.168.0.224</div>
   </a>
 
   <a href="https://freshrss.verticon.com" class="svc-card" target="_blank" rel="noopener">
@@ -536,7 +536,7 @@
     <div class="svc-card-url">freshrss.verticon.com</div>
     <div class="svc-card-desc">Self-hosted RSS feed aggregator and reader. Backed by PostgreSQL.</div>
     <span class="doc-card-tag tag-gitops">App</span>
-    <div class="svc-card-ip">192.168.0.205</div>
+    <div class="svc-card-ip">kgateway 192.168.0.224</div>
   </a>
 
   <a href="https://pgadmin.verticon.com" class="svc-card" target="_blank" rel="noopener">
@@ -544,7 +544,7 @@
     <div class="svc-card-url">pgadmin.verticon.com</div>
     <div class="svc-card-desc">PostgreSQL administration UI — query editor, schema browser, and cluster management for the CloudNativePG instance.</div>
     <span class="doc-card-tag tag-registry">Database</span>
-    <div class="svc-card-ip">192.168.0.212</div>
+    <div class="svc-card-ip">kgateway 192.168.0.224</div>
   </a>
 
   <a href="https://wallabag.verticon.com" class="svc-card" target="_blank" rel="noopener">
@@ -552,7 +552,7 @@
     <div class="svc-card-url">wallabag.verticon.com</div>
     <div class="svc-card-desc">Self-hosted read-later and article archiving service.</div>
     <span class="doc-card-tag tag-gitops">App</span>
-    <div class="svc-card-ip">192.168.0.215</div>
+    <div class="svc-card-ip">kgateway 192.168.0.224</div>
   </a>
 
   <a href="https://hasura.verticon.com" class="svc-card" target="_blank" rel="noopener">
@@ -560,7 +560,7 @@
     <div class="svc-card-url">hasura.verticon.com</div>
     <div class="svc-card-desc">GraphQL engine with a web console — explore the schema, run queries, and manage metadata against the PostgreSQL cluster.</div>
     <span class="doc-card-tag tag-registry">Database</span>
-    <div class="svc-card-ip">192.168.0.217</div>
+    <div class="svc-card-ip">kgateway 192.168.0.224</div>
   </a>
 
 </div>
@@ -637,7 +637,7 @@
     </tr>
     <tr>
       <td><strong>Hasura</strong> <span class="ep-tag tag-registry">GraphQL</span></td>
-      <td><code>https://hasura.verticon.com</code><br><span class="ep-ip">192.168.0.217</span></td>
+      <td><code>https://hasura.verticon.com</code><br><span class="ep-ip">via kgateway 192.168.0.224</span></td>
       <td><code>hasura.hasura.svc:80</code></td>
       <td>GraphQL API endpoint (<code>/v1/graphql</code>). Admin console at the same host. Requires <code>x-hasura-admin-secret</code> header for API access.</td>
     </tr>
