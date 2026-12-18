@@ -47,13 +47,18 @@ spec:
               status:
                 (readyReplicas): 1
 
-    - name: harbor-service-has-ip
-      description: Harbor LoadBalancer service has MetalLB IP assigned
+    - name: harbor-service-cluster-ip
+      description: Harbor Service is ClusterIP; kgateway is the only external entry (#157)
       try:
-        - script:
-            content: |
-              IP=$(kubectl get svc harbor -n harbor -o jsonpath='{.status.loadBalancer.ingress[0].ip}' 2>/dev/null)
-              [ "$IP" = "192.168.0.219" ] || { echo "Expected 192.168.0.219, got: $IP"; exit 1; }
+        - assert:
+            resource:
+              apiVersion: v1
+              kind: Service
+              metadata:
+                name: harbor
+                namespace: harbor
+              spec:
+                type: ClusterIP
 
     - name: harbor-api-healthy
       description: Harbor API health endpoint responds
@@ -61,4 +66,4 @@ spec:
         - script:
             timeout: 30s
             content: |
-              curl -sf http://192.168.0.219/api/v2.0/ping | grep -q "Pong" || { echo "Health check failed"; exit 1; }
+              curl -sf https://registry.verticon.com/api/v2.0/ping | grep -q "Pong" || { echo "Health check failed"; exit 1; }

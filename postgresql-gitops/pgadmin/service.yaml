@@ -7,10 +7,9 @@ metadata:
     app.kubernetes.io/name: pgadmin
     app.kubernetes.io/component: admin-ui
     app.kubernetes.io/part-of: postgresql
-  annotations:
-    metallb.universe.tf/loadBalancerIPs: "192.168.0.212"
 spec:
-  type: LoadBalancer
+  # ClusterIP: kgateway is the only external entry (#157)
+  type: ClusterIP
   ports:
     - name: http
       port: 80

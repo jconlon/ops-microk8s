@@ -78,7 +78,7 @@ whale    Ready    <none>   501d   v1.32.13
 - **Monitoring**: Prometheus stack with Grafana dashboards
 - **PostgreSQL**: CloudNativePG operator managing PostgreSQL clusters
 - **vLLM**: Self-hosted LLM inference on whale's RTX 2000 Ada GPU — OpenAI-compatible API at `https://vllm.verticon.com` (API key required, #167)
-- **Harbor**: CNCF graduated container registry at `https://registry.verticon.com` (192.168.0.219) — Ceph S3-backed image storage, Trivy vulnerability scanning, RBAC
+- **Harbor**: CNCF graduated container registry at `https://registry.verticon.com` — Ceph S3-backed image storage, Trivy vulnerability scanning, RBAC
 - **Storage Classes**:
   - `rook-ceph-block` (3-way replication, default for all workloads)
     sudo vi /etc/caddy/Caddyfile
@@ -264,7 +264,7 @@ Or enter `devbox shell` once and drop the `devbox run --` prefix.
 |---|---|---|
 | Web UI | https://registry.verticon.com | Browser — projects, users, scanning |
 | Docker CLI | `registry.verticon.com` | `docker login / push / pull` |
-| Internal (cluster) | `192.168.0.219:80` | In-cluster image pulls |
+| Internal (cluster) | `harbor.harbor.svc.cluster.local:80` | Plain HTTP, pods only; image pulls use `registry.verticon.com` |
 
 ### Web UI
 
@@ -713,7 +713,7 @@ ops-microk8s/
 │   └── wallabag/
 │
 ├── harbor-gitops/                   # Harbor container registry
-│   ├── helm/harbor-values.yaml      # Helm values (Ceph S3, external PG, MetalLB)
+│   ├── helm/harbor-values.yaml      # Helm values (Ceph S3, external PG, ClusterIP)
 │   ├── database/harbor-database.yaml
 │   └── storage/harbor-registry-user.yaml  # CephObjectStoreUser
 │

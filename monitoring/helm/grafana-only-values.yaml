@@ -44,13 +44,12 @@ grafana:
       cpu: 250m
       memory: 512Mi
 
-  # Service configuration for MetalLB
+  # Service configuration
   service:
-    type: LoadBalancer
+    # ClusterIP: kgateway is the only external entry (#157)
+    type: ClusterIP
     port: 80
     targetPort: 3000 # Internal Grafana port
-    annotations:
-      metallb.universe.tf/loadBalancerIPs: "192.168.0.201"
 
   # Grafana configuration
   grafana.ini:

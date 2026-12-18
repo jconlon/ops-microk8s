@@ -68,13 +68,12 @@ prometheus:
     # External URL configuration for LoadBalancer access
     externalUrl: "https://prometheus.verticon.com"
 
-  # Prometheus service configuration for MetalLB
+  # Prometheus service configuration
   service:
-    type: LoadBalancer
+    # ClusterIP: kgateway is the only external entry (#157)
+    type: ClusterIP
     port: 80
     targetPort: 9090 # Internal Prometheus port
-    annotations:
-      metallb.universe.tf/loadBalancerIPs: "192.168.0.202"
 
 # Enable operator and exporters
 prometheusOperator:

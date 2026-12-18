@@ -26,7 +26,8 @@ spec:
           ingress:
             enabled: false
           service:
-            type: LoadBalancer
+            # ClusterIP: kgateway is the only external entry (#157)
+            type: ClusterIP
 
         notifications:
           enabled: false

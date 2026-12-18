@@ -6,10 +6,9 @@ metadata:
   labels:
     app.kubernetes.io/name: hasura
     app.kubernetes.io/component: graphql-engine
-  annotations:
-    metallb.universe.tf/loadBalancerIPs: "192.168.0.217"
 spec:
-  type: LoadBalancer
+  # ClusterIP: kgateway is the only external entry (#157)
+  type: ClusterIP
   ports:
     - name: http
       port: 80
