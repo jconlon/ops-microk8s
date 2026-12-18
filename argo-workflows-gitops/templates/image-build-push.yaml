@@ -241,13 +241,16 @@ spec:
         # Kaniko upstream is archived (last gcr tag v1.24.0); pinned by digest.
         image: gcr.io/kaniko-project/executor:v1.24.0@sha256:4e7a52dd1f14872430652bb3b027405b8dfd17c4538751c620ac005741ef9698
         # argv list, no shell — values were validated by the git-clone init container.
+        # --cache-repo must be <registry>/<project>/<repo>: Harbor answers 400 to a bare
+        # project path, and kaniko only logs a WARN, so caching fails quietly (#150).
+        # One repo is shared by all images; layers are tagged by content-derived keys.
         args:
           - --dockerfile={{inputs.parameters.dockerfile}}
           - --context=dir:///workspace
           - --context-sub-path={{inputs.parameters.context}}
           - --destination={{inputs.parameters.image}}
           - --cache=true
-          - --cache-repo=registry.verticon.com/cache
+          - --cache-repo=registry.verticon.com/cache/kaniko
         volumeMounts:
           - name: workspace
             mountPath: /workspace

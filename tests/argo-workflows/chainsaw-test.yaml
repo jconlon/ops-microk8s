@@ -100,6 +100,10 @@ spec:
                           bad.append(name + ": {{...}} template inside a shell script (pass it via env)")
                       if "@sha256:" not in c.get("image", ""):
                           bad.append(name + ": image not pinned by digest: " + c.get("image", ""))
+                      # Harbor needs <project>/<repo>; a bare project gets 400 and kaniko only warns (#150).
+                      for a in c.get("args") or []:
+                          if a.startswith("--cache-repo=") and len(a.split("=", 1)[1].split("/")) < 3:
+                              bad.append(name + ": --cache-repo must be <registry>/<project>/<repo>: " + a)
               if bad:
                   print("\n".join(bad))
                   sys.exit(1)
