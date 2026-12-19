@@ -221,7 +221,7 @@ spec:
             kafka-system/kafka-kafka-external-bootstrap
             postgresql-system/postgresql-primary postgresql-system/postgresql-readonly"
           # Still to be retired (#157): they have consumers on the plain-HTTP IP. Remove when done.
-          PENDING="rook-ceph/rook-ceph-rgw-external apicurio-registry/apicurio-registry-external cosmo/cosmo-router"
+          PENDING="rook-ceph/rook-ceph-rgw-external cosmo/cosmo-router"
           SVCS=$(kubectl get svc -A -o json | jq -r '.items[] | select(.spec.type == "LoadBalancer") | "\(.metadata.namespace)/\(.metadata.name)"')
           [ -n "$SVCS" ] || { echo "FAIL: cannot list LoadBalancer Services"; exit 1; }
           FAIL=0
