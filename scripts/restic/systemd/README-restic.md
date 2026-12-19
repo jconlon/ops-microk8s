@@ -167,7 +167,7 @@ No local configuration files are created - everything uses existing dotfiles set
 
 Secrets are managed via **teller** and **Google Secret Manager**:
 
-- `RESTIC_REPOSITORY`: s3:http://192.168.0.204/restic-backups
+- `RESTIC_REPOSITORY`: s3:https://s3.verticon.com/restic-backups
 - `RESTIC_PASSWORD`: Restic encryption password
 - `AWS_ACCESS_KEY_ID`: Ceph RGW access key
 - `AWS_SECRET_ACCESS_KEY`: Ceph RGW secret key

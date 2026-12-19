@@ -220,14 +220,11 @@ spec:
             kafka-system/kafka-kafka-0 kafka-system/kafka-kafka-1 kafka-system/kafka-kafka-2
             kafka-system/kafka-kafka-external-bootstrap
             postgresql-system/postgresql-primary postgresql-system/postgresql-readonly"
-          # Still to be retired (#157): they have consumers on the plain-HTTP IP. Remove when done.
-          PENDING="rook-ceph/rook-ceph-rgw-external"
           SVCS=$(kubectl get svc -A -o json | jq -r '.items[] | select(.spec.type == "LoadBalancer") | "\(.metadata.namespace)/\(.metadata.name)"')
           [ -n "$SVCS" ] || { echo "FAIL: cannot list LoadBalancer Services"; exit 1; }
           FAIL=0
           for s in $SVCS; do
             if echo $ALLOW | tr ' ' '\n' | grep -qxF "$s"; then continue; fi
-            if echo $PENDING | tr ' ' '\n' | grep -qxF "$s"; then echo "PENDING #157: $s"; continue; fi
             echo "FAIL: $s is a LoadBalancer; use ClusterIP + an HTTPRoute, or add it to ALLOW with a reason"; FAIL=1
           done
           [ "$FAIL" -eq 0 ] && echo "PASS: every LoadBalancer Service is allowlisted"

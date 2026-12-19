@@ -162,7 +162,7 @@
 <!-- ── Overview ───────────────────────────────────────────────────── -->
 <h2 id="overview">Overview</h2>
 
-<p>Three independent strategies cover different data categories. All targets land in Ceph RGW (<code>s3.verticon.com</code> / <code>192.168.0.204</code>) — the cluster's internal S3-compatible object store.</p>
+<p>Three independent strategies cover different data categories. All targets land in Ceph RGW (<code>s3.verticon.com</code>) — the cluster's internal S3-compatible object store.</p>
 
 <table>
   <thead><tr><th>Strategy</th><th>What</th><th>Bucket</th><th>Retention</th><th>Mechanism</th></tr></thead>
@@ -200,7 +200,7 @@
 <!-- ── Restic ──────────────────────────────────────────────────────── -->
 <h2 id="restic">Restic — Home Directory</h2>
 
-<p>Restic backs up <code>/home/jconlon</code> to <code>s3:http://192.168.0.204/restic-backups</code>.
+<p>Restic backs up <code>/home/jconlon</code> to <code>s3:https://s3.verticon.com/restic-backups</code>.
 Credentials are injected at runtime via Teller from Google Secret Manager — no secrets in the repo or systemd units.</p>
 
 <h3>What is backed up</h3>
@@ -526,7 +526,7 @@ mc mirror ceph-rgw/pictures ~/Pictures/pictures</pre>
 
 <hr>
 <p style="font-size:0.82rem; color:var(--muted);">
-  Ceph RGW (S3): <a href="https://s3.verticon.com">s3.verticon.com</a> · 192.168.0.204 &nbsp;·&nbsp;
+  Ceph RGW (S3): <a href="https://s3.verticon.com">s3.verticon.com</a> &nbsp;·&nbsp;
   Restic scripts: <code>scripts/restic/</code> &nbsp;·&nbsp;
   PG backup config: <code>postgresql-gitops/cluster/</code>
 </p>
