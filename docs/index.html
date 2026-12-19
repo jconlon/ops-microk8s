@@ -631,9 +631,9 @@
     </tr>
     <tr>
       <td><strong>Cosmo Router</strong> <span class="ep-tag tag-ci">GraphQL</span></td>
-      <td><span class="ep-ip">192.168.0.216 · ports 3002, 5025</span></td>
+      <td><span class="ep-ip">cluster-only (#157) · <code>kubectl port-forward -n cosmo svc/cosmo-router 3002:3002 5025:5025</code></span></td>
       <td><code>cosmo-router.cosmo.svc:3002</code></td>
-      <td>GraphQL federation router — composes subgraphs into a unified schema. Port 3002: GraphQL endpoint; port 5025: metrics.</td>
+      <td>GraphQL federation router — composes subgraphs into a unified schema. Port 3002: GraphQL endpoint; port 5025: MCP gateway.</td>
     </tr>
     <tr>
       <td><strong>Hasura</strong> <span class="ep-tag tag-registry">GraphQL</span></td>

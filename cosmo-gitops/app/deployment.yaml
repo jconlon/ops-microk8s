@@ -16,13 +16,17 @@ spec:
       labels:
         app.kubernetes.io/name: cosmo-router
         app.kubernetes.io/component: graphql-gateway
+      annotations:
+        # config.yaml is a subPath mount, so the pod never sees a ConfigMap change.
+        # Set a new unique value whenever router-config-configmap.yaml changes.
+        verticon.com/config-rev: "cluster-only-157"
     spec:
       enableServiceLinks: false
       containers:
         - name: router
-          # Pin to a specific release tag before production use.
-          # See: https://github.com/wundergraph/cosmo/releases
-          image: ghcr.io/wundergraph/cosmo/router:latest
+          # Pinned so a restart never changes the version.
+          # Releases: https://github.com/wundergraph/cosmo/releases
+          image: ghcr.io/wundergraph/cosmo/router:0.383.0@sha256:27f68d2c18f670863feafcad24d4bef53bf90c259b552a0938ef13df84b116e3
           ports:
             - containerPort: 3002
               name: graphql
