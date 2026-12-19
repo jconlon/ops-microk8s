@@ -2,8 +2,11 @@
 Description=Poll Alertmanager every 5 minutes for active alerts
 
 [Timer]
-OnBootSec=2min
-OnUnitActiveSec=5min
+# Wall clock, not OnBootSec + OnUnitActiveSec: Persistent=true restores the last
+# run from its stamp file, and systemd then drops an OnBootSec that is already
+# past. With a login more than 2 min after boot the timer never fired again.
+OnCalendar=*:0/5
+# At login, run at once if a poll was missed.
 Persistent=true
 
 [Install]

@@ -36,7 +36,9 @@ echo "Reloading systemd --user daemon..."
 systemctl --user daemon-reload
 
 echo "Enabling and starting the timer..."
-systemctl --user enable --now alertmanager-notify.timer
+systemctl --user enable alertmanager-notify.timer
+# restart, not "enable --now": a re-install must also apply to a running timer
+systemctl --user restart alertmanager-notify.timer
 
 echo ""
 echo "Installation complete!"
