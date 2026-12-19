@@ -311,14 +311,18 @@ mkdir -p ~/.config/systemd/user
 cp /home/jconlon/git/ops-microk8s/scripts/systemd/alertmanager-notify.service ~/.config/systemd/user/
 cp /home/jconlon/git/ops-microk8s/scripts/systemd/alertmanager-notify.timer ~/.config/systemd/user/
 systemctl --user daemon-reload
-systemctl --user enable --now alertmanager-notify.timer
+systemctl --user enable alertmanager-notify.timer
+systemctl --user restart alertmanager-notify.timer
 ```
+
+After a change to either unit file in the repo, install again: the installed files are copies.
 
 ### Management Commands
 
 ```bash
 # Timer status / next run
 systemctl --user status alertmanager-notify.timer
+# (an empty NEXT column means the timer is dead and no alerts are delivered)
 systemctl --user list-timers alertmanager-notify.timer
 
 # Trigger a check immediately
