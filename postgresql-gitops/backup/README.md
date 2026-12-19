@@ -6,7 +6,7 @@ This directory contains the configuration for automated PostgreSQL backups using
 
 - **Backup Method**: Barman with internal Ceph S3 object storage
 - **S3 Endpoint**: `http://rook-ceph-rgw-rook-ceph-rgw.rook-ceph.svc:80` (in-cluster)
-- **S3 Bucket**: `postgresql-backups` (on Ceph RGW at 192.168.0.204)
+- **S3 Bucket**: `postgresql-backups` (on Ceph RGW)
 - **Destination Path**: `s3://postgresql-backups/production/`
 - **Schedule**: Daily at 2 AM
 - **Retention**: 30 days

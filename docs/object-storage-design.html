@@ -307,7 +307,7 @@ spec:
   <thead><tr><th>Method</th><th>Endpoint</th></tr></thead>
   <tbody>
     <tr><td>External HTTPS</td><td><a href="https://s3.verticon.com">s3.verticon.com</a> — via kgateway (shared IP <code>192.168.0.224</code>, issue #108), path-style</td></tr>
-    <tr><td>Direct MetalLB (internal/direct clients, e.g. restic)</td><td><code>rook-ceph-rgw-external</code> service · <code>192.168.0.204</code></td></tr>
+    <tr><td>HTTPRoute backend</td><td><code>rook-ceph-rgw-external</code> service · ClusterIP, no external IP (#157)</td></tr>
     <tr><td>Internal cluster</td><td><code>rook-ceph-rgw-rook-ceph-rgw.rook-ceph.svc:80</code></td></tr>
     <tr><td>mc CLI</td><td><code>mc ls ceph/</code> — <code>MC_HOST_ceph</code> set in devbox shell</td></tr>
   </tbody>

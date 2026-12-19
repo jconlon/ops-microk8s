@@ -9,14 +9,14 @@ This directory contains the Rook/Ceph Object Storage (RADOS Gateway) configurati
 - **Usable Capacity**: ~8TB (50% efficiency)
 - **Failure Tolerance**: Can lose 2 OSDs without data loss
 - **RGW Instances**: 2 (HA with load balancing)
-- **S3 Endpoint**: http://192.168.0.204 (MetalLB LoadBalancer)
+- **S3 Endpoint**: https://s3.verticon.com (kgateway); in-cluster `http://rook-ceph-rgw-rook-ceph-rgw.rook-ceph.svc:80`
 
 ## Files
 
 ```
 object-storage/
 ├── ceph-object-store.yaml       # CephObjectStore CRD (EC 2+2 configuration)
-├── rgw-service.yaml              # LoadBalancer service (MetalLB IP: 192.168.0.204)
+├── rgw-service.yaml              # ClusterIP service, backend of the s3.verticon.com HTTPRoute
 ├── postgresql-user.yaml          # S3 user for PostgreSQL backups (500GB quota)
 ├── app-user.yaml                 # S3 user for application backups (1TB quota)
 └── README.md                     # This file
@@ -27,7 +27,7 @@ object-storage/
 1. ✅ Rook/Ceph operator installed and running (managed by ArgoCD)
 2. ✅ Ceph cluster healthy (HEALTH_OK)
 3. ✅ 4 clean drives at /dev/sdc on gold, squid, puffer, carp
-4. ✅ MetalLB configured with 192.168.0.204 available
+4. ✅ kgateway running, with the `s3.verticon.com` HTTPRoute
 5. ✅ ArgoCD installed and managing cluster
 
 ## Deployment (GitOps)
@@ -60,22 +60,22 @@ kubectl get pods -n rook-ceph -l app=rook-ceph-rgw
 # rook-ceph-rgw-rook-ceph-rgw-b-xxxxx     2/2     Running   0          2m
 ```
 
-### Check LoadBalancer Service
+### Check the Service
 
 ```bash
-# Verify external IP is assigned
+# ClusterIP, with no external IP (#157)
 kubectl get svc rook-ceph-rgw-external -n rook-ceph
 
 # Expected output:
-# NAME                     TYPE           EXTERNAL-IP       PORT(S)
-# rook-ceph-rgw-external   LoadBalancer   192.168.0.204     80:xxxxx/TCP
+# NAME                     TYPE        EXTERNAL-IP   PORT(S)
+# rook-ceph-rgw-external   ClusterIP   <none>        80/TCP
 ```
 
 ### Test S3 Endpoint
 
 ```bash
 # Should return XML (means RGW is responding)
-curl http://192.168.0.204
+curl https://s3.verticon.com
 ```
 
 ## Accessing S3 Credentials
@@ -136,7 +136,7 @@ export ACCESS_KEY="<your-access-key>"
 export SECRET_KEY="<your-secret-key>"
 
 # Configure mc alias for RGW
-mc alias set ceph-rgw http://192.168.0.204 $ACCESS_KEY $SECRET_KEY
+mc alias set ceph-rgw https://s3.verticon.com $ACCESS_KEY $SECRET_KEY
 
 # Or with DNS (if configured)
 mc alias set ceph-rgw http://rgw.verticon.com $ACCESS_KEY $SECRET_KEY
@@ -476,7 +476,7 @@ aws configure set aws_access_key_id <AccessKey>
 aws configure set aws_secret_access_key <SecretKey>
 
 # Set endpoint
-export AWS_ENDPOINT_URL="http://192.168.0.204"
+export AWS_ENDPOINT_URL="https://s3.verticon.com"
 
 # Create bucket
 aws s3 mb s3://my-bucket
@@ -538,7 +538,7 @@ kubectl logs -n rook-ceph -l app=rook-ceph-operator --tail=100
 
 ```bash
 # Test endpoint connectivity
-curl http://192.168.0.204
+curl https://s3.verticon.com
 
 # Verify credentials are correct
 kubectl get secret postgresql-backup-user -n rook-ceph -o yaml
@@ -551,34 +551,24 @@ mc --debug ls ceph-rgw
 
 # Re-add alias if corrupted
 mc alias remove ceph-rgw
-mc alias set ceph-rgw http://192.168.0.204 $ACCESS_KEY $SECRET_KEY
+mc alias set ceph-rgw https://s3.verticon.com $ACCESS_KEY $SECRET_KEY
 ```
 
-### External IP Not Assigned
+### Endpoint Not Reachable
 
 ```bash
-# Check MetalLB
-kubectl get pods -n metallb-system
-kubectl logs -n metallb-system -l app=metallb
+# Check the route and its certificate
+kubectl get httproute s3 -n rook-ceph
+kubectl get certificate s3-tls -n kgateway-system
 
-# Check if IP is already in use
-kubectl get svc -A | grep 192.168.0.204
+# Bypass the gateway
+kubectl port-forward -n rook-ceph svc/rook-ceph-rgw-external 8081:80
+curl http://localhost:8081
 ```
 
-## DNS Configuration (Optional)
+## DNS Configuration
 
-Add DNS records (via PiHole or router):
-
-```
-rgw.verticon.com  A  192.168.0.204
-s3.verticon.com   A  192.168.0.204
-```
-
-Then configure MinIO client with DNS:
-
-```bash
-mc alias set ceph-rgw http://rgw.verticon.com $ACCESS_KEY $SECRET_KEY
-```
+`s3.verticon.com` resolves to the shared kgateway IP `192.168.0.224`, like every HTTP(S) service. See "Adding a New DNS Name" in the main README.
 
 ## Scaling Future Growth
 

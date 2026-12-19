@@ -391,7 +391,7 @@ Typically run via the `pictures-sync` systemd timer (daily at 3:00 AM). See [sys
 
 ## Restic Backup Scripts
 
-Restic backs up `/home/jconlon` to Ceph RGW (`s3:http://192.168.0.204/restic-backups`). Credentials are injected via teller from the dotfiles `.teller-restic-ceph.yml` config.
+Restic backs up `/home/jconlon` to Ceph RGW (`s3:https://s3.verticon.com/restic-backups`). Credentials are injected via teller from the dotfiles `.teller-restic-ceph.yml` config.
 
 ### restic/restic-prune.sh
 
