@@ -6,10 +6,10 @@ metadata:
   labels:
     app.kubernetes.io/name: cosmo-router
     app.kubernetes.io/component: graphql-gateway
-  annotations:
-    metallb.universe.tf/loadBalancerIPs: "192.168.0.216"
 spec:
-  type: LoadBalancer
+  # Cluster-only (#157): the MCP gateway has no auth and allows arbitrary queries (#48).
+  # From a workstation: kubectl port-forward -n cosmo svc/cosmo-router 3002:3002 5025:5025
+  type: ClusterIP
   ports:
     - name: graphql
       port: 3002
