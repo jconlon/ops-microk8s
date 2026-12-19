@@ -23,7 +23,6 @@ This automation wraps the existing `restic-backup-ceph` script from `/home/jconl
 - **Verify**: Monthly (1st) at 5:00 AM
   - Checks repository integrity
   - Reads 5% of data for validation
-  - Lists recent snapshots
 
 ## Installation
 
@@ -111,7 +110,7 @@ All timers have `Persistent=true`, meaning if the system was off during schedule
 
 ## Retention Policy
 
-Configured in `restic-prune.sh`:
+Configured in the `restic-prune-ceph` script in `/home/jconlon/dotfiles/devbox.json`:
 
 ```bash
 --keep-hourly 24      # Last 24 hours
@@ -134,8 +133,6 @@ Old snapshots are marked for deletion and data is reclaimed weekly during prune.
 
 ```
 scripts/restic/
-├── restic-prune.sh                  # Prune script
-├── restic-verify.sh                 # Verification script
 └── systemd/
     ├── restic-backup.service        # Backup service (wraps restic-backup-ceph)
     ├── restic-backup.timer          # Daily timer
@@ -156,7 +153,7 @@ scripts/restic/
 
 All configuration is in `/home/jconlon/dotfiles`:
 
-- **Backup script**: `devbox.json` → `restic-backup-ceph`
+- **Scripts**: `devbox.json` → `restic-backup-ceph`, `restic-prune-ceph`, `restic-verify-ceph`
 - **Teller config**: `restic/restic/.teller-restic-ceph.yml`
 - **Exclude list**: `/home/jconlon/restic/restic-excludes.txt`
 - **Secrets**: Google Secret Manager (via teller)
@@ -231,8 +228,7 @@ systemctl status restic-prune.service
 gcloud auth list
 
 # Test teller access
-cd /home/jconlon/dotfiles
-devbox run -- teller --config restic/restic/.teller-restic-ceph.yml show
+just restic cat config
 ```
 
 ## Disable/Stop Automation
@@ -287,22 +283,19 @@ tail /var/log/restic-backup.log
 sudo journalctl -u restic-backup.service -n 50
 
 # Or check restic directly
-cd /home/jconlon/dotfiles
-devbox run -- teller --config restic/restic/.teller-restic-ceph.yml run -- restic snapshots --latest 1
+just restic snapshots --latest 1
 ```
 
 ### Check Repository Size
 
 ```bash
-cd /home/jconlon/dotfiles
-devbox run -- teller --config restic/restic/.teller-restic-ceph.yml run -- restic stats --mode restore-size
+just restic stats --mode restore-size
 ```
 
 ### List Recent Snapshots
 
 ```bash
-cd /home/jconlon/dotfiles
-devbox run -- teller --config restic/restic/.teller-restic-ceph.yml run -- restic snapshots --latest 10
+just restic snapshots --latest 10
 ```
 
 ## Testing

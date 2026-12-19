@@ -639,11 +639,10 @@ sudo systemctl start restic-prune.service
 sudo systemctl start restic-verify.service
 
 # List recent snapshots
-cd ~/dotfiles
-devbox run -- teller --config restic/restic/.teller-restic-ceph.yml run -- restic snapshots --latest 5
+just restic snapshots --latest 5
 
 # Check repository size
-devbox run -- teller --config restic/restic/.teller-restic-ceph.yml run -- restic stats --mode restore-size
+just restic stats --mode restore-size
 ```
 
 See [`scripts/restic/systemd/README-restic.md`](scripts/restic/systemd/README-restic.md) for full documentation including troubleshooting and uninstall.

@@ -236,6 +236,10 @@ ci-webhook-auth-docs:
 backup-status:
     ops backup status
 
+# Run any restic command against the Ceph backups, e.g. just restic snapshots --latest 5
+restic *args:
+    ops backup restic {{args}}
+
 # ── GitHub ───────────────────────────────────────────────────────────────────
 
 # List open GitHub issues
