@@ -1158,9 +1158,9 @@ spec:
       try:
         - script:
             content: |
-              kubectl get configmap cluster-gateway -n kgateway-system -o jsonpath='{.data.envoy\.yaml}' | python3 -c '
-              import sys, yaml
-              d = yaml.safe_load(sys.stdin)
+              kubectl get configmap cluster-gateway -n kgateway-system -o jsonpath='{.data.envoy\.yaml}' | nu --stdin -c 'from yaml | to json --raw' | python3 -c '
+              import json, sys
+              d = json.load(sys.stdin)
               ls = [l for l in d["static_resources"]["listeners"] if l["name"] == "prometheus_listener"]
               if len(ls) != 1:
                   sys.exit("FAIL: prometheus_listener not found in the bootstrap")
