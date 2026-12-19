@@ -82,9 +82,9 @@ Projects may open issues here when they need cluster-level support (secrets, sto
   - Internal: `kafka-kafka-bootstrap.kafka-system.svc.cluster.local:9092`
 - **Apicurio Registry**: v2.6.4.Final — the cluster's only schema registry (Confluent Schema Registry at `192.168.0.214:8081` has been decommissioned); `apicurio-registry` namespace
   - Query from the CLI with `ops kafka schema-list` / `schema-get` / `schema-versions` / `schema-config` (via the ccompat API)
-  - REST API: `http://192.168.0.223:8080/apis/registry/v2`
-  - Confluent-compatible endpoint (used by the freshrss pipelines and `ops kafka`): `http://192.168.0.223:8080/apis/ccompat/v6`
-  - UI: `http://192.168.0.223:8080/ui`
+  - REST API: `https://schema-registry.verticon.com/apis/registry/v2`
+  - Confluent-compatible endpoint (used by `ops kafka`): `https://schema-registry.verticon.com/apis/ccompat/v6`; in-cluster callers (Kafka Connect, freshrss-streams) use `http://apicurio-registry-service.apicurio-registry.svc.cluster.local:8080/apis/ccompat/v6`
+  - UI: `https://schema-registry.verticon.com/ui`
   - Backed by `production-postgresql/apicurio` database; credentials via `teller/.teller-apicurio.yml`
   - Operator: `quay.io/apicurio/apicurio-registry-operator:1.1.3` (v2, UBI8 — v3 requires x86-64-v3 CPU, incompatible with cluster nodes)
   - Phase 2 pipeline cutover completed June 2026 (freshrss#59, freshrss-streams#12 closed)
@@ -102,7 +102,7 @@ Projects may open issues here when they need cluster-level support (secrets, sto
   - `git-push` Sensor submits a Workflow from the `image-build-push` ClusterWorkflowTemplate in `argo-workflows` on POST — only if all six payload fields pass its anchored allowlist (`repo`/`spec-repo-url` under `https://github.com/jconlon/`, full 40-hex `commit`, `image` under `registry.verticon.com/<project>/`, DNS-label `service` ≤ 41 chars); dropped events still return HTTP 200. Payload and caller hook (`project-templates/scripts/hooks/post-push`): see `scripts/hooks/README.md`
   - `kubectl get eventbus,eventsource,sensor -n argo-events` — check resource status
 - **kgateway**: Envoy-based Gateway API implementation, `kgateway-system` namespace — fronts all HTTP(S) ingress traffic, replacing the old per-service MetalLB IP + Caddy pattern (issue #108)
-  - **No per-service LoadBalancer IPs (#157)**: an HTTP service must be ClusterIP plus an `HTTPRoute`. ArgoCD, Grafana, Prometheus, Alertmanager, FreshRSS, pgAdmin, Wallabag, Hasura, Kafka UI and Harbor were converted (`.200`-`.203`, `.205`, `.212`, `.215`, `.217`, `.219`, `.222` are free). Still on their own IP because of consumers: Ceph RGW `.204` (restic), Apicurio `.223` (Kafka Connect, freshrss-streams), Cosmo `.216` (no hostname). Kept on purpose: Loki `.220`, PostgreSQL, Kafka. `just test-suite cluster` fails on any LoadBalancer Service that is not allowlisted. If the gateway is down, reach ArgoCD with `kubectl port-forward -n argocd svc/argocd-server 8080:80`
+  - **No per-service LoadBalancer IPs (#157)**: an HTTP service must be ClusterIP plus an `HTTPRoute`. ArgoCD, Grafana, Prometheus, Alertmanager, FreshRSS, pgAdmin, Wallabag, Hasura, Kafka UI, Harbor and Apicurio were converted (`.200`-`.203`, `.205`, `.212`, `.215`, `.217`, `.219`, `.222`, `.223` are free). Still on their own IP because of consumers: Ceph RGW `.204` (restic), Cosmo `.216` (no hostname). Kept on purpose: Loki `.220`, PostgreSQL, Kafka. `just test-suite cluster` fails on any LoadBalancer Service that is not allowlisted. If the gateway is down, reach ArgoCD with `kubectl port-forward -n argocd svc/argocd-server 8080:80`
   - Shared `Gateway` (`cluster-gateway`) on a single MetalLB IP `192.168.0.224` — one HTTP listener (port 80, not used for ACME) + one HTTPS listener per migrated hostname (SNI-routed)
   - **HTTP → HTTPS + HSTS (#154)**: one catch-all `HTTPRoute` `http-to-https-redirect` in `kgateway-system` (`hostnames: ["*.verticon.com"]`) on the port-80 `http` listener sends every `http://<host>.verticon.com/<path>?<query>` a 301 to the same `https://` URL; port-80 traffic never reaches a backend, and a Host outside `*.verticon.com`, or the bare IP, gets 404 (any `*.verticon.com` name is redirected, even one with no HTTPS listener). New hosts need no redirect route of their own. The `http` listener has `allowedRoutes.namespaces.from: Same`, so only `kgateway-system` routes can attach to port 80 — every service route must set `sectionName: https-<svc>`. Every HTTPS route sets `Strict-Transport-Security: max-age=31536000` (no includeSubDomains, no preload) via a `ResponseHeaderModifier` (`set` replaces any backend HSTS, e.g. Kafka UI's). **Caveat:** with HSTS, a failed cert renewal is a hard browser error with no click-through for up to a year; undo by sending `max-age=0`. Cert-expiry alerting is in place (#159, see the cert-manager entry below), delivered only to the desktop via `ops alertmanager` (off-box channel: #165). Grafana `root_url` and Prometheus/Alertmanager `externalUrl` are https. `just test-suite kgateway` checks the 301 and HSTS header on every Gateway HTTPS hostname
   - **Route timeouts (#149, #158)**: Envoy (kgateway v2.3.5) cuts every request at a **15 s default route timeout** unless the HTTPRoute sets `rules[].timeouts.request` (it bites SSE streams, long completions and large downloads). Long-lived routes set it: workflows, argocd, jellyfin `0s` (disabled — only for backends that require a login); registry, s3 `1h`; prometheus `5m` (no auth); vllm `10m` (API key required, #167; the finite bound limits a leaked key or a runaway client). Leave `backendRequest` unset (kgateway prefers it over `request`). Envoy's 5 min stream idle timeout still applies everywhere, so a quiet SSE tab reconnects every 5 min. `just test-suite kgateway` checks the values
@@ -185,9 +185,9 @@ kafkactl create topic <topic-name> --partitions 3 --replication-factor 3
 kafkactl produce <topic-name> --value "hello"
 kafkactl consume <topic-name> --from-beginning
 
-# Apicurio Registry v2 — external: http://192.168.0.223:8080
-curl -s http://192.168.0.223:8080/apis/registry/v2/system/info | jq
-curl -s http://192.168.0.223:8080/apis/ccompat/v6/subjects | jq   # Confluent-compatible
+# Apicurio Registry v2 — external: https://schema-registry.verticon.com
+curl -s https://schema-registry.verticon.com/apis/registry/v2/system/info | jq
+curl -s https://schema-registry.verticon.com/apis/ccompat/v6/subjects | jq   # Confluent-compatible
 kubectl get pods -n apicurio-registry
 ```
 

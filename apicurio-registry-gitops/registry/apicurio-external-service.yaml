@@ -1,17 +1,15 @@
 ---
-# External LoadBalancer exposing the Apicurio Registry ccompat API.
-# The operator creates an internal ClusterIP service; this adds an external
-# MetalLB address so connectors and streams apps can reach /apis/ccompat/v7.
+# Backend of the schema-registry.verticon.com HTTPRoute, the only external entry
+# (ClusterIP since #157; it used to hold MetalLB IP 192.168.0.223).
+# In-cluster callers use the operator's own Service, apicurio-registry-service.
 # Port 8080 is the Apicurio app port (operator-managed pods use app=apicurio-registry).
 apiVersion: v1
 kind: Service
 metadata:
   name: apicurio-registry-external
   namespace: apicurio-registry
-  annotations:
-    metallb.universe.tf/loadBalancerIPs: "192.168.0.223"
 spec:
-  type: LoadBalancer
+  type: ClusterIP
   ports:
     - name: http
       port: 8080

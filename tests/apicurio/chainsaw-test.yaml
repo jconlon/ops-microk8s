@@ -81,7 +81,7 @@ spec:
     try:
     - script:
         content: |
-          RESPONSE=$(curl -sf http://192.168.0.223:8080/apis/registry/v2/system/info 2>/dev/null)
+          RESPONSE=$(curl -sf https://schema-registry.verticon.com/apis/registry/v2/system/info 2>/dev/null)
           echo "$RESPONSE" | grep -q '"version"' \
             || { echo "Unexpected response: $RESPONSE"; exit 1; }
           VERSION=$(echo "$RESPONSE" | python3 -c "import sys,json; print(json.load(sys.stdin)['version'])")
@@ -92,7 +92,7 @@ spec:
     try:
     - script:
         content: |
-          RESPONSE=$(curl -sf http://192.168.0.223:8080/apis/ccompat/v6/subjects 2>/dev/null)
+          RESPONSE=$(curl -sf https://schema-registry.verticon.com/apis/ccompat/v6/subjects 2>/dev/null)
           echo "$RESPONSE" | grep -qE '^\[' \
             || { echo "ccompat /subjects did not return JSON array: $RESPONSE"; exit 1; }
           echo "Confluent-compatible API OK: $RESPONSE"
