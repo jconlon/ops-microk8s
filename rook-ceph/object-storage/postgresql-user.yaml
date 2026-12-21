@@ -21,6 +21,7 @@ spec:
   #   bucket: "*"
 
 ---
-# Secret will be auto-created with credentials:
-# - AccessKey: kubectl get secret postgresql-backup-user -n rook-ceph -o jsonpath='{.data.AccessKey}' | base64 -d
-# - SecretKey: kubectl get secret postgresql-backup-user -n rook-ceph -o jsonpath='{.data.SecretKey}' | base64 -d
+# Rook creates the Secret rook-ceph-object-user-rook-ceph-rgw-postgresql-backup-user
+# (keys AccessKey, SecretKey, Endpoint). Never print the keys: they are already
+# in GSM (access-key-ceph-lab, secret-key-ceph-lab); copy a new key to GSM on
+# stdin (see rook-ceph/object-storage/README.md, "Accessing S3 Credentials").

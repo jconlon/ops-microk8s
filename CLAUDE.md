@@ -277,7 +277,7 @@ echo 'nvme-tcp' | sudo tee -a /etc/modules-load.d/microk8s.conf
 - **Wallabag**: https://wallabag.verticon.com
 - **Hasura**: https://hasura.verticon.com
 - **Kafka UI**: https://kafka.verticon.com
-- **Ceph RGW (S3)**: https://s3.verticon.com — path-style access; use `MC_HOST_ceph` in devbox shell
+- **Ceph RGW (S3)**: https://s3.verticon.com — path-style access; `MC_HOST_ceph` in the devbox shell is anonymous (no keys) — for authenticated access see `rook-ceph/object-storage/README.md`
 - **Apicurio Registry**: https://schema-registry.verticon.com (UI at /ui, REST at /apis/registry/v2, ccompat at /apis/ccompat/v6)
 - **vLLM (OpenAI API)**: https://vllm.verticon.com — net-new addition (vLLM never had a Caddy entry or hostname before; not a migration cutover). chat completions (`/v1/*` except `/v1/models`, which the router answers without a key) need `Authorization: Bearer <key>` (#167); in-cluster callers use `http://vllm-router-service.vllm.svc.cluster.local` (ClusterIP, #169); the key is in `~/.config/verticon/vllm-api-key` — pass it without printing: `printf 'Authorization: Bearer %s\n' "$(cat ~/.config/verticon/vllm-api-key)" | curl -H @- https://vllm.verticon.com/v1/models`
 - **Jellyfin**: https://jellyfin.verticon.com — media server, net-new addition (#116; never had a Caddy entry)

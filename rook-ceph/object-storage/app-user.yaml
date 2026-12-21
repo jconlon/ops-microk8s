@@ -21,6 +21,7 @@ spec:
   #   bucket: "*"
 
 ---
-# Secret will be auto-created with credentials:
-# - AccessKey: kubectl get secret app-backup-user -n rook-ceph -o jsonpath='{.data.AccessKey}' | base64 -d
-# - SecretKey: kubectl get secret app-backup-user -n rook-ceph -o jsonpath='{.data.SecretKey}' | base64 -d
+# Rook creates the Secret rook-ceph-object-user-rook-ceph-rgw-app-backup-user
+# (keys AccessKey, SecretKey, Endpoint). Never print the keys: copy them to GSM
+# on stdin (see docs/plans/2026-12-21-restic-consolidation.md, "Step 1 runbook").
+# Buckets: restic-trout-archive (#190), created with mc mb using these keys.

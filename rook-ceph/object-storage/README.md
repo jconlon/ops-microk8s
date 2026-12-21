@@ -80,23 +80,28 @@ curl https://s3.verticon.com
 
 ## Accessing S3 Credentials
 
-After deployment, Rook automatically creates secrets with S3 access keys:
-
-### PostgreSQL Backup User
+After deployment, Rook creates one Secret per `CephObjectStoreUser` in `rook-ceph`, named `rook-ceph-object-user-rook-ceph-rgw-<user>` (keys `AccessKey`, `SecretKey`, `Endpoint`). List them by name only:
 
 ```bash
-# Get access credentials
-echo "Access Key: $(kubectl get secret postgresql-backup-user -n rook-ceph -o jsonpath='{.data.AccessKey}' | base64 -d)"
-echo "Secret Key: $(kubectl get secret postgresql-backup-user -n rook-ceph -o jsonpath='{.data.SecretKey}' | base64 -d)"
+kubectl get secret -n rook-ceph -o name | grep rook-ceph-object-user
 ```
 
-### Application Backup User
+| User | Secret |
+|---|---|
+| `postgresql-backup-user` | `rook-ceph-object-user-rook-ceph-rgw-postgresql-backup-user` |
+| `app-backup-user` | `rook-ceph-object-user-rook-ceph-rgw-app-backup-user` |
+
+Never print the keys. To use them outside the cluster, pipe them straight into Google Secret Manager and read them back through teller (example for `app-backup-user`; see the #190 runbook in `docs/plans/2026-12-21-restic-consolidation.md`):
 
 ```bash
-# Get access credentials
-echo "Access Key: $(kubectl get secret app-backup-user -n rook-ceph -o jsonpath='{.data.AccessKey}' | base64 -d)"
-echo "Secret Key: $(kubectl get secret app-backup-user -n rook-ceph -o jsonpath='{.data.SecretKey}' | base64 -d)"
+S=rook-ceph-object-user-rook-ceph-rgw-app-backup-user
+kubectl get secret "$S" -n rook-ceph -o jsonpath='{.data.AccessKey}' | base64 -d \
+  | gcloud secrets create access-key-ceph-app-backup --replication-policy=automatic --data-file=-
+kubectl get secret "$S" -n rook-ceph -o jsonpath='{.data.SecretKey}' | base64 -d \
+  | gcloud secrets create secret-key-ceph-app-backup --replication-policy=automatic --data-file=-
 ```
+
+The `postgresql-backup-user` keys are already in GSM (`access-key-ceph-lab`, `secret-key-ceph-lab`). In-cluster consumers mount the Secret instead.
 
 ## Using MinIO Client (mc)
 
@@ -128,35 +133,20 @@ brew install minio/stable/mc
 
 ### Configuration
 
-Add the Ceph RGW endpoint as an alias:
+Keys never go on a command line (argv is visible in `ps` and lands in shell history). Give `mc` the alias through the env-only `MC_HOST_<alias>` variable, built inside `bash -c` under teller from the GSM copies of the keys (see "Accessing S3 Credentials" above). Example with the `postgresql-backup-user` keys (`AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY` from `access-key-ceph-lab`/`secret-key-ceph-lab`):
 
 ```bash
-# Get credentials first (from secrets above)
-export ACCESS_KEY="<your-access-key>"
-export SECRET_KEY="<your-secret-key>"
-
-# Configure mc alias for RGW
-mc alias set ceph-rgw https://s3.verticon.com $ACCESS_KEY $SECRET_KEY
-
-# Or with DNS (if configured)
-mc alias set ceph-rgw http://rgw.verticon.com $ACCESS_KEY $SECRET_KEY
-
-# Test connection
-mc admin info ceph-rgw
+teller run --config ~/dotfiles/restic/restic/.teller-restic-ceph.yml -- bash -c '
+  export MC_HOST_ceph="https://${AWS_ACCESS_KEY_ID}:${AWS_SECRET_ACCESS_KEY}@s3.verticon.com"
+  mc ls ceph'
 ```
 
-**Create a persistent config:**
+Rook's generated keys are alphanumeric, so they need no URL encoding. The devbox shell sets `MC_HOST_ceph=https://s3.verticon.com` without keys (see `devbox.json`), which gives anonymous access only; for authenticated access use the teller form above, which overrides it for that one process. The examples below use the alias name `ceph-rgw`; with an env-only alias use `ceph` (an env variable name cannot contain `-`).
+
+No persistent alias: `mc alias set` would store both keys in plain text in `~/.mc/config.json`, and `cat ~/.mc/config.json` or `mc alias export` would print them. List aliases without their keys:
 
 ```bash
-# The alias is saved in ~/.mc/config.json
-# You can verify it:
-cat ~/.mc/config.json
-
-# Or export for team use:
-mc alias export ceph-rgw > ceph-rgw-alias.json
-# Share ceph-rgw-alias.json with team (securely!)
-# Import on other machines:
-mc alias import ceph-rgw ceph-rgw-alias.json
+mc alias list --json | jq -c 'del(.accessKey, .secretKey)'
 ```
 
 ### Basic Operations
@@ -470,14 +460,22 @@ mc admin info ceph-rgw | mail -s "Backup completed" admin@example.com
 
 If AWS CLI is preferred over MinIO client:
 
+Do not use `aws configure set aws_secret_access_key <SecretKey>`: it puts the key on the command line (shell history, `ps`) and stores it in plain text in `~/.aws/credentials`. The AWS CLI reads `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the environment (ahead of the config files) and the endpoint from `AWS_ENDPOINT_URL`, so run it under teller, which sets the keys from GSM for that one process:
+
 ```bash
-# Configure AWS CLI
-aws configure set aws_access_key_id <AccessKey>
-aws configure set aws_secret_access_key <SecretKey>
+# One command
+teller run --config ~/dotfiles/restic/restic/.teller-restic-ceph.yml -- \
+  env AWS_ENDPOINT_URL=https://s3.verticon.com AWS_DEFAULT_REGION=us-east-1 aws s3 ls
 
-# Set endpoint
-export AWS_ENDPOINT_URL="https://s3.verticon.com"
+# Several commands: a subshell, so the keys never reach your interactive shell
+teller run --config ~/dotfiles/restic/restic/.teller-restic-ceph.yml -- bash
+export AWS_ENDPOINT_URL="https://s3.verticon.com" AWS_DEFAULT_REGION=us-east-1
+# ... commands below ..., then `exit`
+```
 
+The commands below run inside that subshell:
+
+```bash
 # Create bucket
 aws s3 mb s3://my-bucket
 
@@ -540,18 +538,20 @@ kubectl logs -n rook-ceph -l app=rook-ceph-operator --tail=100
 # Test endpoint connectivity
 curl https://s3.verticon.com
 
-# Verify credentials are correct
-kubectl get secret postgresql-backup-user -n rook-ceph -o yaml
+# Verify the Secret exists and has its keys (names only, no values)
+kubectl get secret rook-ceph-object-user-rook-ceph-rgw-postgresql-backup-user -n rook-ceph -o json | jq '.data | keys'
 
-# Check mc configuration
-mc config host ls
+# Check mc configuration (aliases without their keys)
+mc alias list --json | jq -c 'del(.accessKey, .secretKey)'
+env | grep -o '^MC_HOST_[A-Za-z0-9_]*'   # env-only aliases, names only
 
-# Test with verbose output
-mc --debug ls ceph-rgw
+# Test with verbose output. WARNING: --debug prints the Authorization header (access key and signature); do not paste its output anywhere
+mc --debug ls ceph
 
-# Re-add alias if corrupted
-mc alias remove ceph-rgw
-mc alias set ceph-rgw https://s3.verticon.com $ACCESS_KEY $SECRET_KEY
+# Rebuild the env-only alias from GSM (see "Using MinIO Client (mc)" above); never `mc alias set` with keys as arguments
+teller run --config ~/dotfiles/restic/restic/.teller-restic-ceph.yml -- bash -c '
+  export MC_HOST_ceph="https://${AWS_ACCESS_KEY_ID}:${AWS_SECRET_ACCESS_KEY}@s3.verticon.com"
+  mc ls ceph'
 ```
 
 ### Endpoint Not Reachable
