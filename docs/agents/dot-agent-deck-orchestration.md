@@ -137,12 +137,12 @@ These come from `CLAUDE.md` and project memory, and are repeated in the prompts 
    dot-agent-deck validate        # expect: Config is valid.
    ```
    A `[warning]` about a role "the deck cannot tell which agent … launches" means that role is missing `agent = "claude"`. A warning that "workspace modes were removed" means there's a leftover `[[modes]]` block; delete it.
-4. **Start the deck's daemon from your own shell, not from inside `devbox shell`.** The daemon reads its saved approvals from the state directory its environment points at. Starting it inside a project's environment can point it at a location the project chose. `microk8s-deck`, a shell function in the dotfiles repo (`zsh/.zsh_aliases`, mullet only), runs `dot-agent-deck` from `~/git/ops-microk8s` in a subshell, so it starts the daemon from your own shell. It uses the default daemon, sockets and saved workspace. The club repos have a separate deck, `ccwc-deck`, with its own daemon and saved workspace, so run each in its own terminal tab and neither shows the other's agents. Check which agents a deck holds with `microk8s-deck daemon status` (or `ccwc-deck daemon status`).
+4. **Start the deck's daemon from your own shell, not from inside `devbox shell`.** The daemon reads its saved approvals from the state directory its environment points at. Starting it inside a project's environment can point it at a location the project chose. One deck runs every orchestration. Start it with `cd ~/git/ops-microk8s && dot-agent-deck`, and check it with `dot-agent-deck daemon status`. Other teams start in the same deck from their own folder: open the New Agent form (Ctrl+n), pick their folder and set Mode to their orchestration. Orchestrations in different folders run side by side. Two orchestrations in the same folder share the role-named `.dot-agent-deck` files and the working tree, so give each its own folder or git worktree.
 5. **Log in to ArgoCD** (`release` needs it for phase 2): `just argocd-login`.
 
 ### Step 1: open the orchestration tab
 
-1. Start the deck: `microk8s-deck`.
+1. Start the deck from your own shell: `cd ~/git/ops-microk8s && dot-agent-deck`.
 2. Press `Ctrl+n` to open the New Agent form.
 3. Navigate to `~/git/ops-microk8s` (`Enter` steps into a folder, `Space` selects it).
 4. On the **Mode** field, press `Left`/`Right` until it shows **`Orch: ops-flow`**. The Command field disappears, because each role runs its own `command`.
@@ -301,7 +301,7 @@ Relaunch the TUI from your own shell (not `devbox shell`). If agents are still r
 
 | Action | Keys / command |
 |---|---|
-| Start the deck | `microk8s-deck` |
+| Start the deck | `cd ~/git/ops-microk8s && dot-agent-deck` |
 | New orchestration tab | `Ctrl+n` → pick repo → Mode = `Orch: ops-flow` → `Enter` → approve with `a` |
 | Command mode | `Ctrl+d` |
 | Focus role N / zoom it | `Ctrl+d`, `1`–`9` / `Ctrl+z` |
