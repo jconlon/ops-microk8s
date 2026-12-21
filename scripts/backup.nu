@@ -4,6 +4,7 @@
 #
 # Usage:
 #   ops backup status
+#   ops backup restic snapshots
 
 const RESTIC_TELLER = "~/dotfiles/restic/restic/.teller-restic-ceph.yml"
 
@@ -58,4 +59,20 @@ def "main backup status" [
         }
     }
     | sort-by time
+}
+
+# Run any restic command against the Ceph backup repository
+#
+# The one way to use restic by hand. teller injects the repository address and
+# credentials from Google Secret Manager and overrides any RESTIC_* or AWS_*
+# variables already set in the shell. All arguments go to restic unchanged, so
+# commands that change the repository (forget, prune) work too.
+#
+# Usage:
+#   ops backup restic snapshots --latest 5
+#   ops backup restic ls latest /home/jconlon/Documents
+#   ops backup restic restore latest --target /tmp/restore --include /home/jconlon/Documents
+#
+def --wrapped "main backup restic" [...args: string] {
+    ^teller run --config ($RESTIC_TELLER | path expand) -- restic ...$args
 }

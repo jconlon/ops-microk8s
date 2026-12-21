@@ -37,8 +37,6 @@ scripts/
 │   ├── alertmanager-notify.service
 │   └── alertmanager-notify.timer       # Every 5 minutes (systemd --user)
 └── restic/                      # Restic backup scripts and systemd units
-    ├── restic-prune.sh          # Enforce retention policy
-    ├── restic-verify.sh         # Verify repository integrity
     └── systemd/
         ├── README-restic.md
         ├── install-restic.sh
@@ -170,10 +168,12 @@ Cleanup (delete the Workflow, close the test PR, delete the `image-update/<tag>`
 | Command | Description |
 |---|---|
 | `ops backup status` | restic-backup timer/service state from systemd (last/next trigger, last result, exit status) plus the latest snapshots from the Ceph repo (`--latest 5`). Credentials come from `~/dotfiles/restic/restic/.teller-restic-ceph.yml` via teller |
+| `ops backup restic <args>` | Run any restic command against the Ceph repository, with address and credentials from the same teller config. Use this instead of plain `restic`, which takes whatever `RESTIC_*` the shell has (#190) |
 
 ```bash
 ops backup status              # just backup-status
 ops backup status --latest 10
+ops backup restic snapshots    # just restic snapshots
 ```
 
 ---
@@ -393,18 +393,9 @@ Typically run via the `pictures-sync` systemd timer (daily at 3:00 AM). See [sys
 
 Restic backs up `/home/jconlon` to Ceph RGW (`s3:https://s3.verticon.com/restic-backups`). Credentials are injected via teller from the dotfiles `.teller-restic-ceph.yml` config.
 
-### restic/restic-prune.sh
+The systemd units run devbox scripts from the dotfiles repo (`restic-backup-ceph`, `restic-prune-ceph`, `restic-verify-ceph` in `~/dotfiles/devbox.json`); this repo holds only the units. Retention (24 hourly, 7 daily, 4 weekly, 6 monthly, 2 yearly) is set in `restic-prune-ceph`.
 
-Applies the retention policy and removes old snapshots:
-- 24 hourly, 7 daily, 4 weekly, 6 monthly, 2 yearly
-
-Typically run via the `restic-prune` systemd timer (weekly, Sunday at 4:00 AM).
-
-### restic/restic-verify.sh
-
-Verifies repository integrity by reading 5% of stored data and lists the 5 most recent snapshots.
-
-Typically run via the `restic-verify` systemd timer (monthly, 1st at 5:00 AM).
+To run restic by hand, use `just restic <args>` (see [backup.nu](#backupnu)), not plain `restic`.
 
 See [restic/systemd/README-restic.md](restic/systemd/README-restic.md) for full installation and troubleshooting.
 

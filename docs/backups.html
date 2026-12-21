@@ -243,7 +243,7 @@ Credentials are injected at runtime via Teller from Google Secret Manager — no
     <tr>
       <td><code>restic-verify.timer</code></td>
       <td>Monthly · 1st 5:00 AM</td>
-      <td>Integrity check (reads 5% of data), lists 5 most recent snapshots</td>
+      <td>Integrity check (reads 5% of data)</td>
       <td><code>/var/log/restic-verify.log</code></td>
     </tr>
   </tbody>
@@ -259,6 +259,11 @@ Credentials are injected at runtime via Teller from Google Secret Manager — no
 <pre># Check timer status and next run
 systemctl list-timers restic-*
 just backup-status
+
+# Run any restic command against the Ceph repository
+# (plain "restic" uses whatever RESTIC_* the shell has)
+just restic snapshots --latest 5
+just restic restore latest --target /tmp/restore --include /home/jconlon/Documents
 
 # Run a backup immediately
 sudo systemctl start restic-backup.service
