@@ -31,16 +31,19 @@ Tracking file for the remaining work on issue #190 and the MinIO retirement in #
 ## Plan
 
 1. ~~Archive~~: cancelled 2026-12-21, the user dropped trout's history (see Decision); the runbook below is kept for reference only.
-2. Retire MinIO (#196), **next**; it no longer waits for an archive. Nothing in trout's or mullet's MinIO `restic` buckets is needed.
-   - **USER:** delete trout's and mullet's MinIO `restic` buckets (208 GiB and 167 GiB).
-   - **USER (sudo):** stop and remove MinIO on both hosts. Until then: `sudo chmod 600 /etc/default/minio` on both hosts.
+2. Retire MinIO (#196): data wiped and MinIO uninstalled on both hosts 2026-12-21; cleanup open. Nothing in trout's or mullet's MinIO buckets was kept (#196 decisions comment of 2026-12-21).
+   - ~~**USER:** delete trout's and mullet's MinIO `restic` buckets~~: done 2026-12-21. Work-project buckets deleted with `mc rb --force` (12 on mullet, 10 on trout); the rest, `restic` included, went with the `/data` wipe below.
+   - ~~**USER (sudo):** stop and remove MinIO on both hosts~~: done 2026-12-21. `sudo systemctl disable --now minio` on mullet and trout; ports 9000 and 9001 closed on both (checked). `/data` (dedicated disk `/dev/sdb`, xfs, 932G, confirmed with `findmnt`) emptied with `mountpoint -q /data && sudo find /data -mindepth 1 -delete`: about 965 GiB removed (mullet 467 GiB, trout 498 GiB); still mounted, `/data` fstab line kept for reuse. `/usr/local/bin/minio`, `/etc/default/minio` and `/usr/lib/systemd/system/minio.service` removed, then `systemctl daemon-reload`; verified on mullet, trout printed no error (user confirming). The `chmod 600 /etc/default/minio` step is not needed any more.
+   - **USER (sudo):** delete the old clients `/usr/local/bin/mc` and `/usr/local/bin/mcli` on both hosts.
    - **USER:** delete GSM `access-key-minio-lab`, `secret-key-minio-lab`, `restic-repository-trout`.
-   - **USER (dotfiles session):** remove `.teller-restic-trout.yml`, `.teller-minio.yml` and the `mullet`/`trout` mc aliases from dotfiles. Also remove the never-used `restic/restic/.teller-restic-trout-archive.yml` and its README section (uncommitted there).
+   - **USER (dotfiles session):** remove `.teller-restic-trout.yml`, `.teller-minio.yml`, the MinIO mc aliases, the `setup-minio` script and recipe, the MinIO doc lines, the `tuna:9000` bookmark and `~/.mcli`. Also remove the never-used `restic/restic/.teller-restic-trout-archive.yml` and its README section (uncommitted there).
+   - Post-wipe checks: pending.
+   - #196 step 6 (replace `mc` with rclone) stays its own task.
 3. Rotate the password of the live Ceph repo (`restic-backups`) only (researcher's runbook). No archive or offline copy exists, so there is no second repo to rotate.
    - **3.1 USER:** new version 2 of GSM `restic-password` (made in the vault). Create it from the vault on stdin, never as an argument: `gcloud secrets versions add restic-password --data-file=-` (pipe it from the vault CLI). If you must paste, put it all on one line so the shell cannot turn echo back on between commands (zsh resets the terminal modes before each command): `stty -echo; gcloud secrets versions add restic-password --data-file=-; stty echo`, then paste and end with Ctrl-D twice, no Enter (a pasted password is otherwise echoed to the terminal, its scrollback and any pane capture). If you press Ctrl-C there, run `stty echo` by hand. Check, printing no value: `gcloud secrets versions access 2 --secret=restic-password | wc -c` must be > 0, and `gcloud secrets versions access 2 --secret=restic-password | tr -dc '\r\n' | wc -c` must be 0. (restic trims whitespace from `--new-password-file`, but teller passes `RESTIC_PASSWORD` unchanged, so a trailing CR/LF would make 3.3's check fail. Length varies: check only non-empty and no CR/LF.) If a check fails, add a corrected version and use its number everywhere below.
    - **3.2 USER:** with `CEPH=~/dotfiles/restic/restic/.teller-restic-ceph.yml` still on `restic-password` v1, add the new key (the password never appears on a command line or in the output): `teller run --config $CEPH -- restic key add --new-password-file <(gcloud secrets versions access 2 --secret=restic-password)`; then `restic --no-lock key list` (under the same `teller run`) shows two keys.
    - **3.3 USER:** re-pin `RESTIC_PASSWORD` in `.teller-restic-ceph.yml` to `restic-password/versions/2`; `restic --no-lock snapshots` with the re-pinned config proves the new password opens the repo alone. Only then `restic key remove <old key id>`, and check `snapshots` and `key list` (one key) again.
-   - **3.4 USER:** only then disable `restic-password` v1, after step 2 as well: besides the Ceph repo, only trout's and mullet's MinIO repos used it. Precondition: the Ceph repo's `key list` shows no v1 key, and MinIO is gone.
+   - **3.4 USER:** only then disable `restic-password` v1, after step 2 as well: besides the Ceph repo, only trout's and mullet's MinIO repos used it. Precondition: the Ceph repo's `key list` shows no v1 key, and MinIO is gone (met 2026-12-21: both MinIO servers wiped and uninstalled).
 4. mudshark: new issue for a nightly restic backup of its DNS config to Ceph, and a plain DNS fallback on the router.
 5. Own Ceph S3 user for restic backups (mullet, whale, mudshark), apart from the PostgreSQL / Kafka Connect user.
 6. whale as mullet fallback (#195): dotfiles keeps the setup the same; a scheduled job on whale restores mullet's latest Ceph snapshot (or rsyncs mullet's home); whale gets its own nightly backup.
@@ -54,9 +57,9 @@ Credential creation, data deletion and sudo steps are the user's. Workers write 
 | Research: repos, quota, keys, rotation runbook | researcher | done 2026-12-21 |
 | Research: MinIO versions and upstream status, mudshark DNS software | researcher | done 2026-12-21 |
 | 1. Archive bucket, credentials, mirror, check, forget | coder (prep) + user (credentials) | cancelled 2026-12-21 (history dropped) |
-| `chmod 600 /etc/default/minio` on mullet and trout | user | not started; until MinIO is stopped |
-| 2. Retire MinIO | user + worker | next |
-| 3. Rotate the Ceph repo password, then disable `restic-password` v1 | user + worker | not started; v1 is disabled only after step 2 |
+| `chmod 600 /etc/default/minio` on mullet and trout | user | not needed: MinIO removed 2026-12-21 |
+| 2. Retire MinIO | user + worker | data wiped and MinIO uninstalled 2026-12-21; cleanup open (old clients, dotfiles, GSM secrets); post-wipe checks pending |
+| 3. Rotate the Ceph repo password, then disable `restic-password` v1 | user + worker | not started; unblocked (MinIO gone) |
 | 4. mudshark issue | documenter | done: #199 opened |
 | 5. Restic S3 user | coder | not started |
 | 6. #195 widened for the whale fallback | documenter | done: #195 widened |
@@ -71,6 +74,9 @@ Credential creation, data deletion and sudo steps are the user's. Workers write 
 - 2026-12-21: user decided to drop trout's whole history (Decision above); step 1 cancelled, Plan items 2 and 3 updated. The small local restores of `830e107f` and `d01a7e37` were deleted again.
 - 2026-12-21: versioning enabled on the `music-library` and `pictures` buckets with 30-day noncurrent-version expiry (recorded in #201).
 - 2026-12-21: #200 closed (db1678f); #201 opened.
+- 2026-12-21: #196 work-project buckets deleted with `mc rb --force` (12 on mullet, 10 on trout); no media kept, nothing copied to Ceph (four files with no other copy knowingly dropped, listed in the #196 decisions comment).
+- 2026-12-21: MinIO stopped and disabled on mullet and trout (ports 9000/9001 closed); `/data` emptied on both (about 965 GiB), disks kept mounted for reuse; MinIO binary, `/etc/default/minio` and unit removed, `daemon-reload` (trout: user confirming). Plan 3.4's "MinIO is gone" precondition met.
+- 2026-12-21: post-wipe checks (`just test`, timers): pending.
 
 ## Step 1 runbook: archive
 
@@ -269,7 +275,7 @@ Expect three lines ending in `: equal`. **Stop if any line prints `FAILED`** (or
 
 Afterwards delete the id lists: `rm ~/restic-trout-ids.txt ~/restic-archive-ids.txt ~/restic-archive-forget-ids.txt`.
 
-### What allows deleting trout's and mullet's buckets later (step 2, not part of this step)
+### What allows deleting trout's and mullet's buckets later (step 2, not part of this step) — no longer applies: history dropped 2026-12-21
 
 All of these, recorded in the Log:
 
