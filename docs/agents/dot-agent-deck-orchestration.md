@@ -137,12 +137,12 @@ These come from `CLAUDE.md` and project memory, and are repeated in the prompts 
    dot-agent-deck validate        # expect: Config is valid.
    ```
    A `[warning]` about a role "the deck cannot tell which agent … launches" means that role is missing `agent = "claude"`. A warning that "workspace modes were removed" means there's a leftover `[[modes]]` block; delete it.
-4. **Start the deck's daemon from your own shell, not from inside `devbox shell`.** The daemon reads its saved approvals from the state directory its environment points at. Starting it inside a project's environment can point it at a location the project chose. (`agent-deck` is a shell alias for `tmux new-session -s agent-deck 'dot-agent-deck'`.)
+4. **Start the deck's daemon from your own shell, not from inside `devbox shell`.** The daemon reads its saved approvals from the state directory its environment points at. Starting it inside a project's environment can point it at a location the project chose. `microk8s-deck`, a shell function in the dotfiles repo (`zsh/.zsh_aliases`, mullet only), runs `dot-agent-deck` from `~/git/ops-microk8s` in a subshell, so it starts the daemon from your own shell. It uses the default daemon, sockets and saved workspace. The club repos have a separate deck, `ccwc-deck`, with its own daemon and saved workspace, so run each in its own terminal tab and neither shows the other's agents. Check which agents a deck holds with `microk8s-deck daemon status` (or `ccwc-deck daemon status`).
 5. **Log in to ArgoCD** (`release` needs it for phase 2): `just argocd-login`.
 
 ### Step 1: open the orchestration tab
 
-1. Start the deck: `agent-deck`.
+1. Start the deck: `microk8s-deck`.
 2. Press `Ctrl+n` to open the New Agent form.
 3. Navigate to `~/git/ops-microk8s` (`Enter` steps into a folder, `Space` selects it).
 4. On the **Mode** field, press `Left`/`Right` until it shows **`Orch: ops-flow`**. The Command field disappears, because each role runs its own `command`.
@@ -301,7 +301,7 @@ Relaunch the TUI from your own shell (not `devbox shell`). If agents are still r
 
 | Action | Keys / command |
 |---|---|
-| Start the deck | `agent-deck` |
+| Start the deck | `microk8s-deck` |
 | New orchestration tab | `Ctrl+n` → pick repo → Mode = `Orch: ops-flow` → `Enter` → approve with `a` |
 | Command mode | `Ctrl+d` |
 | Focus role N / zoom it | `Ctrl+d`, `1`–`9` / `Ctrl+z` |
