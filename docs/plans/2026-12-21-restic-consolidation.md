@@ -20,24 +20,27 @@ Tracking file for the remaining work on issue #190 and the MinIO retirement in #
 
 ## Decision (user, 2026-12-21)
 
-- Keep only mudshark's old data (and the small mullet `/etc` snapshot). Mullet's old home history is not needed.
+- Drop the whole history in trout's old restic repo (option C; replaces the earlier "keep only mudshark's old data" choice). Reasons:
+  - Mullet's old home history (2021-12 to 2026-01) is not needed.
+  - mudshark's 2021 home data (newest snapshot `6926b33f`, 2021-08-08, about 95 GiB of files: VirtualBox VMs, eclipse-workspaces, Documents, git with 127 repos, `.thunderbird` mail) was, the user believes, moved to mullet and has been in mullet's backups since. A folder-name check against mullet was offered; the user chose to skip it.
+  - For mudshark (still running, now only the network's Pi-hole DNS) only its **current** configuration matters, and it works; its backup is #199. The 2025 dnsmasq snapshot (`830e107f`) and mullet's April 2025 `/etc` (`d01a7e37`) are not needed: they were restored locally for a moment and deleted again.
+  - A read-only listing showed nothing of substance was deleted between the three 2021 mudshark snapshots.
 - Retire the MinIO servers on mullet and trout; use Ceph RGW only.
 - whale should be a fallback desktop for mullet.
 
 ## Plan
 
-1. Archive: mirror trout's restic repo unchanged into a new Ceph bucket owned by `app-backup-user` (1 TiB quota, empty), run `restic check --read-data`, then `forget --prune` the mullet home snapshots, keeping mudshark + mullet `/etc` (about 71 GiB at most). Later restore mudshark's files and decide whether to keep the archive at all.
-2. Retire MinIO (#196): delete the trout and mullet `restic` buckets, stop and remove MinIO on both hosts, delete GSM `access-key-minio-lab`, `secret-key-minio-lab`, `restic-repository-trout`, remove `.teller-restic-trout.yml`, `.teller-minio.yml` and the `mullet`/`trout` mc aliases from dotfiles. Until then: `sudo chmod 600 /etc/default/minio` on both hosts (user).
-3. Rotate the Ceph repo password (researcher's runbook: `restic key add`/`key remove`, GSM `restic-password` v2, `.teller-restic-ceph.yml` pin to `versions/2`). The archive from step 1 opens only with `restic-password` v1 (its one key file came from trout), so rotate its key too **before** v1 is disabled, after step 1 is done (step 1 needs v1 to read trout):
-   `ARCH` is the archive config (runbook shorthand below); `OFF` is the offline copy's directory from proof item 5 (skip the `OFF` steps only if no offline copy was made).
-   - **3.1 USER:** new GSM secret `restic-password-trout-archive` (made in the vault), apart from the Ceph repo's password so the two can be rotated on their own. Create it from the vault on stdin, never as an argument: `gcloud secrets create restic-password-trout-archive --replication-policy=automatic --data-file=-` (pipe it from the vault CLI). If you must paste, put it all on one line so the shell cannot turn echo back on between commands (zsh resets the terminal modes before each command): `stty -echo; gcloud secrets create restic-password-trout-archive --replication-policy=automatic --data-file=-; stty echo`, then paste and end with Ctrl-D twice, no Enter (a pasted password is otherwise echoed to the terminal, its scrollback and any pane capture). If you press Ctrl-C there, run `stty echo` by hand. Check, printing no value: `gcloud secrets versions access 1 --secret=restic-password-trout-archive | wc -c` must be > 0, and `gcloud secrets versions access 1 --secret=restic-password-trout-archive | tr -dc '\r\n' | wc -c` must be 0. (restic trims whitespace from `--new-password-file`, but teller passes `RESTIC_PASSWORD` unchanged, so a trailing CR/LF would make 3.3's check fail. Length varies: check only non-empty and no CR/LF.) If a check fails, add a corrected version 2 and use it everywhere below.
-   - **3.2 USER:** add the new key to the archive **and** to the offline copy, both while `ARCH` still holds `restic-password` v1 (the password never appears on a command line or in the output):
-     `teller run --config $ARCH -- restic key add --new-password-file <(gcloud secrets versions access 1 --secret=restic-password-trout-archive)`
-     `teller run --config $ARCH -- restic -r $OFF key add --new-password-file <(gcloud secrets versions access 1 --secret=restic-password-trout-archive)` (`-r` overrides `RESTIC_REPOSITORY`; the Ceph keys in the env are unused for a local directory)
-     Then `restic --no-lock key list` and `restic --no-lock -r $OFF key list` (each under `teller run --config $ARCH --`) show two keys each.
-   - **3.3 USER:** re-pin `RESTIC_PASSWORD` in `.teller-restic-trout-archive.yml` to `restic-password-trout-archive/versions/1`; `teller run --config $ARCH -- restic --no-lock snapshots` with the re-pinned config shows the 5 kept ids (proves the new password opens it alone). Only then `restic key remove <old key id>` (the key from trout), and check `snapshots` and `key list` (one key) again.
-   - **3.3b USER: the offline copy.** Its `keys/` came from trout, so until this step it too opens only with v1. With the re-pinned config (new password): `teller run --config $ARCH -- restic --no-lock -r $OFF snapshots` shows the 5 kept ids (proves the new password opens it alone). Only then `teller run --config $ARCH -- restic -r $OFF key remove <old key id>` (the same trout key id as in 3.3), and check that `restic --no-lock -r $OFF key list` shows one key (the new one) and `snapshots` still works. Alternative to `key add`/`key remove` here: refresh the offline copy's `keys/` from the archive after 3.3 (the archive's `keys/` then holds only the new key) and check `key list` the same way.
-   - **3.4 USER:** only then disable `restic-password` v1 (after step 2 as well). Precondition: every repo still in use opens with a password other than v1 — the Ceph repo (`restic-backups`), the Ceph archive (3.3) **and the offline copy (3.3b)**, each checked with `key list` showing no v1 key. Never destroy v1 while any repo, offline copies included, still has a key that only it opens.
+1. ~~Archive~~: cancelled 2026-12-21, the user dropped trout's history (see Decision); the runbook below is kept for reference only.
+2. Retire MinIO (#196), **next**; it no longer waits for an archive. Nothing in trout's or mullet's MinIO `restic` buckets is needed.
+   - **USER:** delete trout's and mullet's MinIO `restic` buckets (208 GiB and 167 GiB).
+   - **USER (sudo):** stop and remove MinIO on both hosts. Until then: `sudo chmod 600 /etc/default/minio` on both hosts.
+   - **USER:** delete GSM `access-key-minio-lab`, `secret-key-minio-lab`, `restic-repository-trout`.
+   - **USER (dotfiles session):** remove `.teller-restic-trout.yml`, `.teller-minio.yml` and the `mullet`/`trout` mc aliases from dotfiles. Also remove the never-used `restic/restic/.teller-restic-trout-archive.yml` and its README section (uncommitted there).
+3. Rotate the password of the live Ceph repo (`restic-backups`) only (researcher's runbook). No archive or offline copy exists, so there is no second repo to rotate.
+   - **3.1 USER:** new version 2 of GSM `restic-password` (made in the vault). Create it from the vault on stdin, never as an argument: `gcloud secrets versions add restic-password --data-file=-` (pipe it from the vault CLI). If you must paste, put it all on one line so the shell cannot turn echo back on between commands (zsh resets the terminal modes before each command): `stty -echo; gcloud secrets versions add restic-password --data-file=-; stty echo`, then paste and end with Ctrl-D twice, no Enter (a pasted password is otherwise echoed to the terminal, its scrollback and any pane capture). If you press Ctrl-C there, run `stty echo` by hand. Check, printing no value: `gcloud secrets versions access 2 --secret=restic-password | wc -c` must be > 0, and `gcloud secrets versions access 2 --secret=restic-password | tr -dc '\r\n' | wc -c` must be 0. (restic trims whitespace from `--new-password-file`, but teller passes `RESTIC_PASSWORD` unchanged, so a trailing CR/LF would make 3.3's check fail. Length varies: check only non-empty and no CR/LF.) If a check fails, add a corrected version and use its number everywhere below.
+   - **3.2 USER:** with `CEPH=~/dotfiles/restic/restic/.teller-restic-ceph.yml` still on `restic-password` v1, add the new key (the password never appears on a command line or in the output): `teller run --config $CEPH -- restic key add --new-password-file <(gcloud secrets versions access 2 --secret=restic-password)`; then `restic --no-lock key list` (under the same `teller run`) shows two keys.
+   - **3.3 USER:** re-pin `RESTIC_PASSWORD` in `.teller-restic-ceph.yml` to `restic-password/versions/2`; `restic --no-lock snapshots` with the re-pinned config proves the new password opens the repo alone. Only then `restic key remove <old key id>`, and check `snapshots` and `key list` (one key) again.
+   - **3.4 USER:** only then disable `restic-password` v1, after step 2 as well: besides the Ceph repo, only trout's and mullet's MinIO repos used it. Precondition: the Ceph repo's `key list` shows no v1 key, and MinIO is gone.
 4. mudshark: new issue for a nightly restic backup of its DNS config to Ceph, and a plain DNS fallback on the router.
 5. Own Ceph S3 user for restic backups (mullet, whale, mudshark), apart from the PostgreSQL / Kafka Connect user.
 6. whale as mullet fallback (#195): dotfiles keeps the setup the same; a scheduled job on whale restores mullet's latest Ceph snapshot (or rsyncs mullet's home); whale gets its own nightly backup.
@@ -49,14 +52,14 @@ Credential creation, data deletion and sudo steps are the user's. Workers write 
 | Step | Who | Status |
 |---|---|---|
 | Research: repos, quota, keys, rotation runbook | researcher | done 2026-12-21 |
-| Research: MinIO versions and upstream status, mudshark DNS software | researcher | in progress |
-| 1. Archive bucket, credentials, mirror, check, forget | coder (prep) + user (credentials) | runbook ready 2026-12-21; waiting for USER step 1 (GSM secrets) |
-| `chmod 600 /etc/default/minio` on mullet and trout | user | not started |
-| 2. Retire MinIO | user + worker | after step 1 |
-| 3. Rotate the Ceph repo password and the archive's key (archive key before v1 is disabled) | user + worker | not started; after step 1 |
-| 4. mudshark issue | documenter | after the mudshark research |
+| Research: MinIO versions and upstream status, mudshark DNS software | researcher | done 2026-12-21 |
+| 1. Archive bucket, credentials, mirror, check, forget | coder (prep) + user (credentials) | cancelled 2026-12-21 (history dropped) |
+| `chmod 600 /etc/default/minio` on mullet and trout | user | not started; until MinIO is stopped |
+| 2. Retire MinIO | user + worker | next |
+| 3. Rotate the Ceph repo password, then disable `restic-password` v1 | user + worker | not started; v1 is disabled only after step 2 |
+| 4. mudshark issue | documenter | done: #199 opened |
 | 5. Restic S3 user | coder | not started |
-| 6. #195 widened for the whale fallback | documenter | after the mudshark research |
+| 6. #195 widened for the whale fallback | documenter | done: #195 widened |
 
 ## Log
 
@@ -64,8 +67,14 @@ Credential creation, data deletion and sudo steps are the user's. Workers write 
 - 2026-12-21: step 1 runbook written (task m-kshaxv3d-4df8b02c8b900e63); teller config `.teller-restic-trout-archive.yml` added in dotfiles; nothing run against the archive yet.
 - 2026-12-21: review fixes (task m-kshaxv3d-48245f73a89e0d6e): `--expand-environment=no` on every `systemd-run`; archive key rotation added to Plan item 3 before `restic-password` v1 is disabled; step 2 uses `user info`; three concrete restore files; protection of the only copy and the CephObjectStoreUser prune risk added to the proof list.
 - 2026-12-21: second review fixes (task m-kshaxv3d-5be1f357c470f38f): Plan 3.2/3.3b rotate the offline copy's key too, and 3.4 names it in its precondition; step 8 `restore_cmp` checks both dump exit codes and non-emptiness (stop on `FAILED`); 3.1 creates the new password on stdin and checks it for CR/LF; proof item 5 says where the offline copy may sit and how to mirror it.
+- 2026-12-21: read-only listing of the mudshark snapshots in trout's repo (task m-kshaxv3d-3d12edd1e471f3cf): nothing of substance deleted between the three 2021 home snapshots.
+- 2026-12-21: user decided to drop trout's whole history (Decision above); step 1 cancelled, Plan items 2 and 3 updated. The small local restores of `830e107f` and `d01a7e37` were deleted again.
+- 2026-12-21: versioning enabled on the `music-library` and `pictures` buckets with 30-day noncurrent-version expiry (recorded in #201).
+- 2026-12-21: #200 closed (db1678f); #201 opened.
 
 ## Step 1 runbook: archive
+
+> **Not used:** on 2026-12-21 the user decided to drop trout's history (see Decision). Kept for reference.
 
 Copy trout's `restic` bucket unchanged into a new Ceph bucket, prove the copy, then drop the mullet home snapshots from the copy. Nothing on trout or mullet is changed or deleted in this step.
 
