@@ -2,6 +2,8 @@
 
 Tracking file for the remaining work on issue #190 and the MinIO retirement in #196. Related: #194 (environment cleanup), #195 (whale backups), #157.
 
+Times are mullet local time (EST) unless marked UTC.
+
 ## Done before 2026-12-21
 
 - `just restic` runs restic by hand against Ceph through teller (#193).
@@ -15,7 +17,7 @@ Tracking file for the remaining work on issue #190 and the MinIO retirement in #
 - mullet MinIO `restic` bucket: an older copy of the same repo (same id), nothing trout lacks.
 - A direct `restic copy` into `restic-backups` does not work well: different chunker polynomials (about 190 GiB added, no dedup), restic 0.16 takes only one set of S3 credentials, the PostgreSQL user's 500 GiB quota would reach about 92%, and nightly prune would delete most copied snapshots.
 - One restic password opens all three repos; each repo has one key.
-- The "old MinIO key" is the MinIO root login, shared by mullet and trout; `/etc/default/minio` on mullet is mode 644.
+- The "old MinIO key" is the MinIO root login, shared by mullet and trout; `/etc/default/minio` on mullet is mode 644 (file removed 2026-12-21).
 - mudshark (old ThinkPad, network DNS with ad/tracker blocking) has had no backup since 2025-05.
 
 ## Decision (user, 2026-12-21)
@@ -37,13 +39,37 @@ Tracking file for the remaining work on issue #190 and the MinIO retirement in #
    - **USER (sudo):** delete the old clients `/usr/local/bin/mc` and `/usr/local/bin/mcli` on both hosts.
    - **USER:** delete GSM `access-key-minio-lab`, `secret-key-minio-lab`, `restic-repository-trout`.
    - **USER (dotfiles session):** remove `.teller-restic-trout.yml`, `.teller-minio.yml`, the MinIO mc aliases, the `setup-minio` script and recipe, the MinIO doc lines, the `tuna:9000` bookmark and `~/.mcli`. Also remove the never-used `restic/restic/.teller-restic-trout-archive.yml` and its README section (uncommitted there).
-   - Post-wipe checks: pending.
+   - Post-wipe checks: passed 2026-12-21. `just test` 20/20; ports 9000 and 9001 closed on mullet and trout; timers succeeded (their last runs were before the wipe); `just backup-status` shows latest snapshot `fdbd8eab`; `/data` empty; Ceph RGW lists the 6 buckets of `postgresql-backup-user`. Pending: the first runs after the wipe, music/pictures sync (2026-12-22 00:00) and restic-backup (2026-12-22 03:00).
    - #196 step 6 (replace `mc` with rclone) stays its own task.
-3. Rotate the password of the live Ceph repo (`restic-backups`) only (researcher's runbook). No archive or offline copy exists, so there is no second repo to rotate.
-   - **3.1 USER:** new version 2 of GSM `restic-password` (made in the vault). Create it from the vault on stdin, never as an argument: `gcloud secrets versions add restic-password --data-file=-` (pipe it from the vault CLI). If you must paste, put it all on one line so the shell cannot turn echo back on between commands (zsh resets the terminal modes before each command): `stty -echo; gcloud secrets versions add restic-password --data-file=-; stty echo`, then paste and end with Ctrl-D twice, no Enter (a pasted password is otherwise echoed to the terminal, its scrollback and any pane capture). If you press Ctrl-C there, run `stty echo` by hand. Check, printing no value: `gcloud secrets versions access 2 --secret=restic-password | wc -c` must be > 0, and `gcloud secrets versions access 2 --secret=restic-password | tr -dc '\r\n' | wc -c` must be 0. (restic trims whitespace from `--new-password-file`, but teller passes `RESTIC_PASSWORD` unchanged, so a trailing CR/LF would make 3.3's check fail. Length varies: check only non-empty and no CR/LF.) If a check fails, add a corrected version and use its number everywhere below.
-   - **3.2 USER:** with `CEPH=~/dotfiles/restic/restic/.teller-restic-ceph.yml` still on `restic-password` v1, add the new key (the password never appears on a command line or in the output): `teller run --config $CEPH -- restic key add --new-password-file <(gcloud secrets versions access 2 --secret=restic-password)`; then `restic --no-lock key list` (under the same `teller run`) shows two keys.
-   - **3.3 USER:** re-pin `RESTIC_PASSWORD` in `.teller-restic-ceph.yml` to `restic-password/versions/2`; `restic --no-lock snapshots` with the re-pinned config proves the new password opens the repo alone. Only then `restic key remove <old key id>`, and check `snapshots` and `key list` (one key) again.
-   - **3.4 USER:** only then disable `restic-password` v1, after step 2 as well: besides the Ceph repo, only trout's and mullet's MinIO repos used it. Precondition: the Ceph repo's `key list` shows no v1 key, and MinIO is gone (met 2026-12-21: both MinIO servers wiped and uninstalled).
+3. Rotate the password of the live Ceph repo (`restic-backups`) only (researcher's runbook). No archive or offline copy exists, so there is no second repo to rotate. Adding and removing keys changes the password, not the repo's master key: someone holding both the old password and a copy of the old key file could still decrypt existing data, and only a new repo changes that (accepted).
+   - **3.1 USER:** done 2026-12-21 (v2 created 19:25 EST = 2026-12-22 00:25:40 UTC; non-empty, no CR/LF). **Warning:** v1 must stay enabled until 3.4; disabling it early breaks every teller run pinned to v1 and the nightly backup (it happened once, right after v2 was created; v1 was re-enabled). As run: new version 2 of GSM `restic-password` (made in the vault). Create it from the vault on stdin, never as an argument: `gcloud secrets versions add restic-password --data-file=-` (pipe it from the vault CLI). If you must paste, put it all on one line so the shell cannot turn echo back on between commands (zsh resets the terminal modes before each command): `stty -echo; gcloud secrets versions add restic-password --data-file=-; stty echo`, then paste and end with Ctrl-D twice, no Enter (a pasted password is otherwise echoed to the terminal, its scrollback and any pane capture). If you press Ctrl-C there, run `stty echo` by hand. Check, printing no value: `gcloud secrets versions access 2 --secret=restic-password | wc -c` must be > 0, and `gcloud secrets versions access 2 --secret=restic-password | tr -dc '\r\n' | wc -c` must be 0. (restic trims whitespace from `--new-password-file`, but teller passes `RESTIC_PASSWORD` unchanged, so a trailing CR/LF would make 3.3's check fail. Length varies: check only non-empty and no CR/LF.) If a check fails, add a corrected version and use its number everywhere below.
+   - **3.2 USER:** add the new key, with `.teller-restic-ceph.yml` still on `restic-password` v1. Run it in zsh or bash (`<(...)` does not work in nushell), not between 02:55 and 03:30 EST (nightly backup). The password never appears on a command line or in the output. Why the guard and the proof: if `gcloud` runs inside `<(...)` and fails, restic 0.16.4 reads an empty file, adds a key with an **empty password**, prints "saved new key" and exits 0 (reproduced on a throwaway repo).
+     1. Pre-check: exactly one key, `aee07218`. If there is a second key, remove it first (a failed earlier attempt may have added an empty-password key).
+
+        ```bash
+        CEPH=~/dotfiles/restic/restic/.teller-restic-ceph.yml
+        teller run --config $CEPH -- restic --no-lock key list
+        ```
+
+     2. Guarded add (does nothing if v2 cannot be read or is empty). It reads v2 once and writes nothing to disk; `printf` is a shell builtin, so the password is in no argv. Do not run it under `set -x`.
+
+        ```bash
+        ( pw=$(gcloud secrets versions access 2 --secret=restic-password) && [ -n "$pw" ] && teller run --config $CEPH -- restic key add --new-password-file <(printf %s "$pw") )
+        ```
+
+     3. Proof with the **new** password (`--password-command` takes precedence over `RESTIC_PASSWORD`): two keys, with the `*` on the new id, not on `aee07218`.
+
+        ```bash
+        teller run --config $CEPH -- restic --no-lock --password-command 'gcloud secrets versions access 2 --secret=restic-password' key list
+        ```
+
+        If the proof fails, run the pre-check `key list` again (with v1). If it shows a second key, remove that id with `teller run --config $CEPH -- restic key remove <new id>`; never `aee07218`. Do not go to 3.3.
+   - **3.3 USER:** only after the 2026-12-22 03:00 EST backup has succeeded, so that a failure of the #194 check has one cause. Stopping between 3.2 and 3.3 is safe (both keys work); do not stop between the re-pin and its `snapshots` check.
+     1. Re-pin `RESTIC_PASSWORD` in `.teller-restic-ceph.yml` (line 8) to `restic-password/versions/2`. No other file needs it: the nightly units, the dotfiles recipes, `just restic` and `ops backup` all go through this one.
+     2. `teller run --config $CEPH -- restic --no-lock snapshots` with the re-pinned config proves that the new password opens the repo alone. If `snapshots` fails after the re-pin, put `versions/1` back at once and do not remove `aee07218`.
+     3. Only then `teller run --config $CEPH -- restic key remove aee07218`, and check `snapshots` and `key list` (one key, the new id) again.
+     4. In dotfiles, commit only `restic/restic/.teller-restic-ceph.yml` and get it onto dotfiles `main` soon: dotfiles is on branch `update-apt` with other uncommitted changes, and restoring the v1 line after `aee07218` is removed would break backups.
+   - **3.4 USER:** only then disable `restic-password` v1, after the MinIO repos are gone as well (done 2026-12-21): besides the Ceph repo, only trout's and mullet's MinIO repos used it. Precondition: the Ceph repo's `key list` no longer shows the v1 key `aee07218`, and MinIO is gone (met 2026-12-21: both MinIO servers wiped and uninstalled).
 4. mudshark: new issue for a nightly restic backup of its DNS config to Ceph, and a plain DNS fallback on the router.
 5. Own Ceph S3 user for restic backups (mullet, whale, mudshark), apart from the PostgreSQL / Kafka Connect user.
 6. whale as mullet fallback (#195): dotfiles keeps the setup the same; a scheduled job on whale restores mullet's latest Ceph snapshot (or rsyncs mullet's home); whale gets its own nightly backup.
@@ -58,8 +84,8 @@ Credential creation, data deletion and sudo steps are the user's. Workers write 
 | Research: MinIO versions and upstream status, mudshark DNS software | researcher | done 2026-12-21 |
 | 1. Archive bucket, credentials, mirror, check, forget | coder (prep) + user (credentials) | cancelled 2026-12-21 (history dropped) |
 | `chmod 600 /etc/default/minio` on mullet and trout | user | not needed: MinIO removed 2026-12-21 |
-| 2. Retire MinIO | user + worker | data wiped and MinIO uninstalled 2026-12-21; cleanup open (old clients, dotfiles, GSM secrets); post-wipe checks pending |
-| 3. Rotate the Ceph repo password, then disable `restic-password` v1 | user + worker | not started; unblocked (MinIO gone) |
+| 2. Retire MinIO | user + worker | data wiped and MinIO uninstalled 2026-12-21; cleanup open (old clients, dotfiles, GSM secrets); rclone is its own task; post-wipe checks passed 2026-12-21, first nightly runs pending |
+| 3. Rotate the Ceph repo password, then disable `restic-password` v1 | user + worker | in progress: 3.1 done 2026-12-21; 3.2 next; 3.3 after the 2026-12-22 03:00 EST backup |
 | 4. mudshark issue | documenter | done: #199 opened |
 | 5. Restic S3 user | coder | not started |
 | 6. #195 widened for the whale fallback | documenter | done: #195 widened |
@@ -77,6 +103,9 @@ Credential creation, data deletion and sudo steps are the user's. Workers write 
 - 2026-12-21: #196 work-project buckets deleted with `mc rb --force` (12 on mullet, 10 on trout); no media kept, nothing copied to Ceph (four files with no other copy knowingly dropped, listed in the #196 decisions comment).
 - 2026-12-21: MinIO stopped and disabled on mullet and trout (ports 9000/9001 closed); `/data` emptied on both (about 965 GiB), disks kept mounted for reuse; MinIO binary, `/etc/default/minio` and unit removed, `daemon-reload` (trout: user confirming). Plan 3.4's "MinIO is gone" precondition met.
 - 2026-12-21: post-wipe checks (`just test`, timers): pending.
+- 2026-12-21: post-wipe checks passed (task m-kshaxv3d-8d3b6c23500334d5; results in Plan item 2). First music/pictures (00:00) and restic-backup (03:00) runs after the wipe: pending.
+- 2026-12-21: read-only pre-check for the password change (task m-kshaxv3d-6a19b62edb379113): one repo key, `aee07218` (jconlon@mullet, 2026-01-10), opened with v1; only `.teller-restic-ceph.yml` needs the re-pin (the two trout teller files also pin v1 but are being deleted); no `RESTIC_*` variables in mullet's environment; no restic job or lock active. Finding: a failed `gcloud` inside `<(...)` makes restic 0.16.4 add an empty-password key and exit 0, so 3.2 got a guard and a proof.
+- 2026-12-21: GSM `restic-password` v2 created (19:25 EST = 2026-12-22 00:25:40 UTC). v1 was disabled by mistake right after and re-enabled by the user before the 2026-12-22 03:00 EST backup; both versions are enabled now. v2 does not open the repo until 3.2.
 
 ## Step 1 runbook: archive
 
