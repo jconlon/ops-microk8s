@@ -27,7 +27,7 @@
 - `kubectl cnpg` - Manage CloudNativePG PostgreSQL clusters. Example: `kubectl cnpg status production-postgresql -n postgresql-system`
 - `kubectl ingress-nginx` - Manage and troubleshoot NGINX Ingress Controller
 - `kubectl mayastor` - Manage Mayastor storage resources
-- `kubectl minio` - Manage MinIO object storage deployments
+- `kubectl minio` - Manage MinIO object storage deployments (not used: MinIO retired 2026-12-21, #196)
 - `kubectl rook-ceph` - Manage Rook/Ceph storage system resources
 
 ### Plugin Management
