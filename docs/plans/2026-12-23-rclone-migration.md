@@ -52,7 +52,7 @@ rclone copy SRC ceph:BUCKET --update --use-server-modtime --fast-list --exclude 
 
 ## Code status (2026-12-23)
 
-Part A is implemented and reviewed, **not committed**: `scripts/media.nu`, `scripts/freshrss.nu`, the 4 unit and timer files, `devbox.json` / `devbox.lock` (`rclone@1.75.1`, `awscli2@2.36.31`) and docs.
+Part A is implemented, reviewed and, since 2026-12-24, committed and pushed (`ac05eb9` devbox packages, `4f17d17` code and docs): `scripts/media.nu`, `scripts/freshrss.nu`, the 4 unit and timer files, `devbox.json` / `devbox.lock` (`rclone@1.75.1`, `awscli2@2.36.31`) and docs.
 
 - Review round 1 (reviewer and auditor): blocking items fixed, among them B1 (exit codes passed through teller) and B2 (test source written into Ceph).
 - Round 2: auditor nothing blocking; reviewer R2-B1 (the claim that restic backs up these folders) fixed by the D6 wording; R2-S1 (`realpath`) addressed.
@@ -157,25 +157,22 @@ Analyze jconlon's and cindy's data on red: what should be a restic backup and wh
 | Decisions D1-D5 | user | done 2026-12-23 |
 | Decision D6 (option B) | user | done 2026-12-23 |
 | 1. Teller file | dotfiles session | created 2026-12-23 and in use (`~/dotfiles/rclone/.teller-rclone-ceph.yml`); **dotfiles commit pending**: still untracked there, the dotfiles session must commit it |
-| 2. rclone (and awscli2) in devbox | coder | done 2026-12-23, reviewed, not committed |
-| 3. `scripts/media.nu`, recipes, `freshrss.nu` | coder | done 2026-12-23, reviewed (3 rounds), 43 local tests pass, not committed |
+| 2. rclone (and awscli2) in devbox | coder | done 2026-12-23, reviewed; committed in `ac05eb9` |
+| 3. `scripts/media.nu`, recipes, `freshrss.nu` | coder | done 2026-12-23, reviewed (3 rounds), 43 local tests pass; committed in `4f17d17` |
 | 4. Dry-run compare against both buckets | coder | done 2026-12-23, repeated 2026-12-24 01:42 EST: music 3209 checks, pictures 8120 checks, nothing to transfer, 0 deletes; `just media-check` 0 differences, no future mtimes |
 | 5. First real run by hand | coder | real syncs done 2026-12-24 01:42-01:43 EST (both exit 0, nothing transferred or deleted; see Log). `ops freshrss update-review`: tested 2026-12-23 with `--review-file <scratch>`, output byte-identical to the real `review.md`; the real run is **still to do** |
-| 6. New units and timers | coder | implemented and reviewed 2026-12-23; commit pending (steps 1 and 4 no longer block it), then push after user approval |
-| 7. Install units | user (sudo) | pending (after the push); the old units stay active until then, see the note below |
-| 8. Remove old scripts and `MC_HOST_ceph`, docs (after two good nights) | coder | pending |
+| 6. New units and timers | coder | done: implemented and reviewed 2026-12-23, committed in `4f17d17` and pushed |
+| 7. Install units | user (sudo) | done 2026-12-24 about 02:06 EST: the 4 new units replaced the old mc ones; timers music 00:00, pictures 00:30 (one run each, `Persistent=true`). `pictures-sync.service` has run once from the new unit, exit 0; `music-sync.service` runs from it for the first time on 2026-12-25 00:00 |
+| 8. Remove old scripts and `MC_HOST_ceph`, docs (after two good nights) | coder | pending; earliest after the 2026-12-26 runs |
 | 9. freshrss repo, dotfiles and host removals (after two good nights) | freshrss / dotfiles sessions, user | pending |
 | 10. Old cloud keys | — | out of scope (D5) |
 
-**Installed timers (checked 2026-12-24 01:43 EST):** mullet still runs the old units, which call the old `mc` scripts: music at 00:00 and 02:00, pictures at 00:00 and 03:00. The schedule in this plan (music 00:00, pictures 00:30, once each) is only in the new, uncommitted timer files in `scripts/systemd/`; it takes effect when the user reinstalls the units (step 7). Nights before that do not count as good rclone nights.
+**Installed timers (checked 2026-12-24 02:07 EST):** mullet runs the new units; all 4 files in `/etc/systemd/system` are identical to `scripts/systemd/`. Next runs: music Fri 2026-12-25 00:00, pictures Fri 2026-12-25 00:30. The two nights for D2 are 2026-12-25 and 2026-12-26, if both are good. The catch-up pictures run of 2026-12-24 02:06 does not count as a night (see Log).
 
 **Next steps, in order:**
 
-1. Commit (release), three commits: devbox packages; code and docs; this tracking file.
-2. Push, after user approval.
-3. USER reinstalls the 4 units with sudo (step 7).
-4. Two good scheduled nights with rclone (D2).
-5. Steps 8 and 9.
+1. Two good scheduled nights with rclone (D2): 2026-12-25 and 2026-12-26, music 00:00 and pictures 00:30. Check both services, the logs and `just media-check` after each.
+2. Steps 8 and 9, at the earliest after the 2026-12-26 runs.
 
 Also open: the dotfiles commit of the teller file (step 1) and the real `ops freshrss update-review` run (step 5).
 
@@ -184,3 +181,4 @@ Also open: the dotfiles commit of the teller file (step 1) and the real `ops fre
 - 2026-12-23: research done (rclone 1.76.1 not in devbox, buckets match local files, plain `rclone sync` would re-upload or copy about 87 GiB, freshrss repo uses mc); user decided D1-D5 and the scope rule (sync, not backup); this tracking file written; coder started steps 2-3.
 - 2026-12-23: user chose option B (D6): no change to the music and pictures data or to restic; these folders have no backup today (restic excludes them), the real backup is #208 (on hold); scope rule and rollback wording fixed. Part A (steps 2, 3 and 6) implemented and reviewed in three rounds (round 3: nothing blocking), 43 local tests pass, not committed. Timers: music 00:00, pictures 00:30. Commit waits for the teller file and clean Ceph dry runs. Step 8 list for `docs/backups.html` extended (reviewer round 3, S1).
 - 2026-12-24: first real rclone runs by hand on mullet (rclone 1.75.1), 01:42-01:43 EST, no old mc unit active. Fresh dry runs first: both exit 0, nothing to transfer or delete. Then `just media-sync music`: exit 0, 4 s, both passes 3209/3209 checks, 0 B transferred, 0 deletes, 0 errors; bucket 3209 objects, 72.368 GiB. `just media-sync pictures`: exit 0, 5 s, both passes 8120/8120 checks, 0 B transferred, 0 deletes, 0 errors; bucket 8120 objects, 14.865 GiB. `just media-check`: exit 0, 0 differences in both, no future mtimes. Because nothing had changed locally, these runs did not exercise a real upload or delete against Ceph. `ops freshrss update-review` (rest of step 5) was not run. The installed units are still the old mc ones: music at 00:00 and 02:00, pictures at 00:00 and 03:00.
+- 2026-12-24, about 02:06 EST: step 7 done by the user on mullet: the 4 new units copied to `/etc/systemd/system`, both logs set to mode 640, `daemon-reload`, both timers restarted (both services were inactive). The restart fired `pictures-sync.service` at once: with `Persistent=true`, the last trigger (00:00, old timer) was before the new 00:30 slot, so systemd caught it up. Music was not caught up, because its last trigger (02:00:01, the old mc run) was after its 00:00 slot. Result of the pictures run (`ops media sync pictures`): 02:06:13 to 02:06:18, exit 0, both passes 8120/8120 checks, 0 B transferred, 0 deletes, no errors; bucket 8120 objects, 14.865 GiB. It proves that devbox, teller with jconlon's gcloud login, and rclone work under systemd. It does **not** count as one of the two good nights (D2): it was a catch-up set off by the install, and music did not run. As before, there was nothing to upload or delete.
