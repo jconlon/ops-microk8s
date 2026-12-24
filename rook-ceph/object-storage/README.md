@@ -105,6 +105,8 @@ The `postgresql-backup-user` keys are already in GSM (`access-key-ceph-lab`, `se
 
 ## Using MinIO Client (mc)
 
+> **Use rclone instead.** `mc` is no longer maintained and is being retired (#196). See `docs/object-storage-design.html` (`just object-storage-docs`) for rclone access, the buckets and their quotas. The `mc` commands below are kept until the retirement is finished.
+
 The MinIO client (`mc`) provides a modern, user-friendly CLI for S3-compatible storage.
 
 ### Installation

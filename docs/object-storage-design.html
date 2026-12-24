@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Object Storage Design — ops-microk8s</title>
+<title>Object Storage (Ceph S3) — ops-microk8s</title>
 <style>
   :root {
     --bg: #0f1117;
@@ -136,38 +136,186 @@
 <body>
 <div class="page">
 
-<p class="breadcrumb"><a href="index.html">ops-microk8s</a> › Object Storage Design</p>
-<h1>Object Storage Design</h1>
-<p class="subtitle">Architecture design for Ceph RGW S3 object storage — dated 2026-01-05</p>
+<p class="breadcrumb"><a href="index.html">ops-microk8s</a> › Object Storage (Ceph S3)</p>
+<h1>Object Storage (Ceph S3)</h1>
+<p class="subtitle">What the Ceph object store holds, how to reach it with rclone, and how it is built · Checked against the cluster on 2026-12-24</p>
 
-<div class="callout callout-tip">
-  <strong>Implemented:</strong> Option 2 (Erasure Coding ec:2+2) was chosen and is live at
-  <a href="https://s3.verticon.com">s3.verticon.com</a>. This document records the design
-  rationale and trade-offs evaluated at the time.
+<div class="callout">
+  <strong>In short:</strong> Ceph runs an S3-compatible store (RGW) at <code>https://s3.verticon.com</code>, on the
+  local network only. It holds backups, music, pictures, logs, container images and pipeline data. Use
+  <a href="https://rclone.org/">rclone</a> to reach it: <code>just rclone</code> in the dotfiles repo supplies the keys.
+  rclone replaced the MinIO client <code>mc</code>, which is no longer maintained (<a href="https://github.com/jconlon/ops-microk8s/issues/196">#196</a>).
 </div>
 
-<!-- ── Context ────────────────────────────────────────────────────── -->
-<h2>Context</h2>
+<h2 id="contents">What Is in It</h2>
+
+<table>
+  <thead><tr><th>Bucket</th><th>Holds</th><th>Written by</th><th>Kept for</th><th>Size</th><th>rclone remote</th></tr></thead>
+  <tbody>
+    <tr><td><code>restic-backups</code></td><td>Backups of home folders</td><td>restic (<a href="backups.html">Backups</a>)</td><td>restic policy: 24h · 7d · 4w · 6m · 2y</td><td>141 GiB</td><td><code>ceph</code></td></tr>
+    <tr><td><code>postgresql-backups</code></td><td>PostgreSQL base backups and WAL</td><td>CloudNativePG</td><td>30 days</td><td>73 GiB</td><td><code>ceph</code></td></tr>
+    <tr><td><code>music-library</code></td><td>Mirror of <code>~/Music</code> on mullet</td><td><code>ops media sync</code>, nightly</td><td>While in the source; old versions 30 days</td><td>73 GiB</td><td><code>ceph</code></td></tr>
+    <tr><td><code>pictures</code></td><td>Mirror of <code>~/Pictures/pictures</code> on mullet</td><td><code>ops media sync</code>, nightly</td><td>While in the source; old versions 30 days</td><td>15 GiB</td><td><code>ceph</code></td></tr>
+    <tr><td><code>atom-entries</code></td><td>FreshRSS entries in Avro, read by the news site</td><td>Kafka Connect <code>atom-entries-s3-sink</code></td><td>No expiry</td><td>0.01 GiB</td><td><code>ceph</code></td></tr>
+    <tr><td><code>test-bucket</code></td><td>One small test file</td><td>By hand</td><td>No expiry</td><td>14 bytes</td><td><code>ceph</code></td></tr>
+    <tr><td><code>harbor-registry</code></td><td>Container images</td><td>Harbor</td><td>Managed by Harbor</td><td>4.2 GiB</td><td><code>ceph-harbor</code></td></tr>
+    <tr><td><code>argo-artifacts</code></td><td>Workflow artifacts and logs</td><td>Argo Workflows</td><td>No bucket expiry rule</td><td>Under 0.01 GiB</td><td><code>ceph-argo</code></td></tr>
+    <tr><td><code>loki-logs</code></td><td>Cluster and system logs</td><td>Loki</td><td>30 days, removed by Loki</td><td>4.9 GiB</td><td>None; use Grafana or <code>logcli</code></td></tr>
+  </tbody>
+</table>
+
+<div class="callout callout-warn">
+  <strong>Look, don't change:</strong> <code>restic-backups</code>, <code>postgresql-backups</code>,
+  <code>harbor-registry</code>, <code>argo-artifacts</code> and <code>loki-logs</code> belong to the programs that write
+  them. Changing files there by hand can make a backup or an image unusable. In <code>music-library</code> and
+  <code>pictures</code>, the next nightly sync undoes changes made in the bucket.
+</div>
+
+<p>PostgreSQL backups ran hourly instead of daily until 2026-12-24 (<a href="https://github.com/jconlon/ops-microk8s/issues/202">#202</a>), so that bucket should shrink by late January 2027.</p>
+
+<h2 id="rclone">Access with rclone</h2>
+
+<p>The <code>rclone</code> recipe in <a href="https://gitlab.com/jconlon1/dotfiles">dotfiles</a> (<code>rclone.nu</code>) reads the
+keys from Google Secret Manager through teller for each run. There is no <code>rclone.conf</code>, and no key is saved on
+disk or shown on a command line.</p>
+
+<h3>Setup, once per computer</h3>
+<pre># Install the global tools, rclone included
+devbox global install
+
+# Log in to Google Cloud, so teller can read the keys
+gcloud auth login
+gcloud auth application-default login</pre>
+
+<div class="callout">
+  <strong>On mullet (2026-12-24):</strong> <code>devbox global install</code> has not been run since rclone was added, so
+  the global <code>rclone</code> is missing. Until then, run the commands below from the ops-microk8s devbox shell, which has its own.
+</div>
+
+<h3>Look around</h3>
+<pre>cd ~/dotfiles
+
+devbox run -- just rclone remotes                       # the remotes and their buckets
+devbox run -- just rclone lsd ceph:                     # buckets one key can see
+devbox run -- just rclone lsf ceph:music-library        # top level of a bucket
+devbox run -- just rclone size ceph:pictures            # object count and total size
+devbox run -- just rclone cat ceph:test-bucket/test.txt # print a file</pre>
+
+<p>The form is <code>remote:bucket/path</code>. Use the dotfiles devbox as shown: <code>rclone.nu</code> needs a newer
+nushell than the one in this repo's shell.</p>
+
+<h3>Copy files</h3>
+<pre># Download. Preview first with --dry-run
+devbox run -- just rclone copy ceph:pictures/2008 /tmp/pictures-2008 --dry-run
+devbox run -- just rclone copy ceph:pictures/2008 /tmp/pictures-2008
+
+# Compare a bucket with a local copy
+devbox run -- just rclone check ceph:test-bucket /tmp/test-bucket --one-way
+
+# Path with spaces: put single quotes inside double quotes
+devbox run -- just rclone lsf "'ceph:music-library/Alabama/Greatest Hits, Volume III'"</pre>
+
+<ul>
+  <li>Give local paths in full. The recipe runs in <code>~/dotfiles</code>, so relative paths start there.</li>
+  <li><code>copy</code> never deletes. <code>sync</code> <strong>deletes</strong> everything in the destination that is not in the source: always try <code>--dry-run</code> first.</li>
+  <li>To update the music and pictures buckets, use <code>ops media sync</code>, not <code>rclone sync</code>. It has limits on deletes and uploads.</li>
+</ul>
+
+<h3>Old versions of music and pictures</h3>
+<p>These two buckets keep changed and deleted files for 30 days. This is a way to undo a bad sync, not a backup.</p>
+<pre>devbox run -- just rclone backend versioning ceph:pictures      # prints "Enabled"
+devbox run -- just rclone lsf -R --s3-versions ceph:pictures    # old versions have a date in the name</pre>
+
+<h3>Media sync</h3>
+<pre># From this repo
+just media-check                 # compare the local folders with the buckets, show the timers
+ops media sync music --dry-run   # preview a sync</pre>
+
+<h3>rclone references</h3>
+<table>
+  <thead><tr><th>Topic</th><th>Page</th></tr></thead>
+  <tbody>
+    <tr><td>Start here</td><td><a href="https://rclone.org/docs/">Usage</a> · <a href="https://rclone.org/commands/">all commands</a> · <a href="https://rclone.org/flags/">global flags</a></td></tr>
+    <tr><td>Ceph and S3</td><td><a href="https://rclone.org/s3/#ceph">Ceph</a> · <a href="https://rclone.org/s3/">S3 storage</a> · <a href="https://rclone.org/s3/#versions">versions</a></td></tr>
+    <tr><td>Looking</td><td>Commands <a href="https://rclone.org/commands/rclone_lsd/">lsd</a> · <a href="https://rclone.org/commands/rclone_lsf/">lsf</a> · <a href="https://rclone.org/commands/rclone_lsl/">lsl</a> · <a href="https://rclone.org/commands/rclone_size/">size</a> · <a href="https://rclone.org/commands/rclone_tree/">tree</a> · <a href="https://rclone.org/commands/rclone_cat/">cat</a> · <a href="https://rclone.org/commands/rclone_ncdu/">ncdu</a></td></tr>
+    <tr><td>Copying</td><td>Commands <a href="https://rclone.org/commands/rclone_copy/">copy</a> · <a href="https://rclone.org/commands/rclone_copyto/">copyto</a> · <a href="https://rclone.org/commands/rclone_sync/">sync</a> · <a href="https://rclone.org/commands/rclone_check/">check</a></td></tr>
+    <tr><td>Choosing files</td><td><a href="https://rclone.org/filtering/">Filtering</a></td></tr>
+    <tr><td>Setup by environment variables</td><td><a href="https://rclone.org/docs/#environment-variables">Environment variables</a>, the method used here</td></tr>
+  </tbody>
+</table>
+
+<h2 id="endpoints">Addresses and Keys</h2>
+
+<table>
+  <thead><tr><th>From</th><th>Address</th></tr></thead>
+  <tbody>
+    <tr><td>Local network</td><td><code>https://s3.verticon.com</code>, through kgateway; path-style. Requests are cut after 1 hour</td></tr>
+    <tr><td>Inside the cluster</td><td><code>http://rook-ceph-rgw-rook-ceph-rgw.rook-ceph.svc:80</code></td></tr>
+    <tr><td>HTTPRoute backend</td><td>Service <code>rook-ceph-rgw-external</code>, ClusterIP with no external IP (<a href="https://github.com/jconlon/ops-microk8s/issues/157">#157</a>)</td></tr>
+  </tbody>
+</table>
+
+<p>Each key opens only the buckets its Ceph user owns, so there is one rclone remote per key.</p>
+
+<table>
+  <thead><tr><th>Ceph user</th><th>Buckets</th><th>Quota</th><th>Keys in Secret Manager</th></tr></thead>
+  <tbody>
+    <tr><td><code>postgresql-backup-user</code></td><td>The six in remote <code>ceph</code></td><td>500 GiB, 100,000 objects</td><td><code>access-key-ceph-lab</code>, <code>secret-key-ceph-lab</code></td></tr>
+    <tr><td><code>harbor-registry-user</code></td><td><code>harbor-registry</code></td><td>2 TiB</td><td><code>access-key-ceph-harbor</code>, <code>secret-key-ceph-harbor</code></td></tr>
+    <tr><td><code>argo-artifact-user</code></td><td><code>argo-artifacts</code></td><td>500 GiB</td><td><code>access-key-ceph-argo</code>, <code>secret-key-ceph-argo</code></td></tr>
+    <tr><td><code>loki-logs-user</code></td><td><code>loki-logs</code></td><td>500 GiB</td><td>Not in the rclone setup</td></tr>
+    <tr><td><code>app-backup-user</code></td><td>None; unused</td><td>1 TiB</td><td>Not in the rclone setup</td></tr>
+  </tbody>
+</table>
+
+<div class="callout callout-warn">
+  <strong>One shared quota:</strong> restic, PostgreSQL, music and pictures share the 500 GiB of
+  <code>postgresql-backup-user</code>, and about 302 GiB is used. When it is full, uploads fail for all of them, backups
+  included. That user is also over its limit of 5 buckets, so it cannot create new ones.
+</div>
+
+<h2 id="design">How It Is Built</h2>
+
+<p>The store was designed in January 2026 and is defined in
+<code>rook-ceph/object-storage/ceph-object-store.yaml</code>, applied by the ArgoCD app <code>ceph-object-storage</code>.</p>
 
 <table>
   <thead><tr><th>Property</th><th>Value</th></tr></thead>
   <tbody>
-    <tr><td>Cluster</td><td>MicroK8s 8-node (ops-microk8s)</td></tr>
-    <tr><td>Storage nodes</td><td>gold, squid, puffer, carp (Dell R320)</td></tr>
-    <tr><td>Available drives</td><td>4× 4TB at <code>/dev/sdc</code> (one per node)</td></tr>
-    <tr><td>Total raw capacity</td><td>~16 TB</td></tr>
-    <tr><td>Existing block storage</td><td>OSDs 0–3, 3-way replication, <code>rook-ceph-block</code></td></tr>
+    <tr><td>Ceph version</td><td>18.2.4 (Reef), managed by Rook</td></tr>
+    <tr><td>Disks</td><td>4 × 4 TB hard disks, one each in gold, squid, puffer and carp (Dell R320)</td></tr>
+    <tr><td>Object data</td><td>Pool <code>rook-ceph-rgw.rgw.buckets.data</code>: erasure coding 2+2, one part per host, passive compression</td></tr>
+    <tr><td>Metadata and indexes</td><td>Separate pools with 3 copies on different hosts</td></tr>
+    <tr><td>Gateways</td><td>2 RGW pods, on storage nodes only</td></tr>
+    <tr><td>Shared with</td><td>Block storage (<code>rook-ceph-block</code>), which uses the same four disks</td></tr>
   </tbody>
 </table>
 
-<!-- ── Options ────────────────────────────────────────────────────── -->
-<h2>Design Options</h2>
+<div class="callout">
+  <strong>If a storage node fails:</strong> with one node down, everything keeps working. With two down, the data is
+  still safe but Ceph stops reading and writing until one is back. Restart only one at a time.
+</div>
+
+<h3>Capacity on 2026-12-24</h3>
+<table>
+  <thead><tr><th>Item</th><th>Value</th></tr></thead>
+  <tbody>
+    <tr><td>Total raw space</td><td>15 TiB, 2.1 TiB used (15%), block storage included</td></tr>
+    <tr><td>Object data</td><td>311 GiB, taking 623 GiB of raw space</td></tr>
+    <tr><td>Room for more object data</td><td>About 5.7 TiB, if block storage does not grow</td></tr>
+  </tbody>
+</table>
+
+<pre>kubectl exec -n rook-ceph deploy/rook-ceph-tools -- ceph df
+just ceph-status</pre>
+
+<h2 id="options">Design Options</h2>
 
 <div class="option-grid">
   <div class="option-card">
     <div class="option-title">Option 1 — Replicated (3×)</div>
     <div class="option-stat">Usable capacity: ~5.3 TB</div>
-    <div class="option-stat">Failure tolerance: 1 OSD</div>
+    <div class="option-stat">Survives losing 2 hosts, keeps serving with 1 down</div>
     <div class="option-stat">Min OSDs: 3</div>
     <ul style="font-size:0.84rem; margin-top:0.6rem;">
       <li>Simpler config, lower CPU</li>
@@ -179,98 +327,23 @@
   <div class="option-card chosen">
     <div class="option-title">Option 2 — Erasure Coding ec:2+2 <span class="badge badge-green">Chosen</span></div>
     <div class="option-stat">Usable capacity: ~8 TB</div>
-    <div class="option-stat">Failure tolerance: 2 OSDs</div>
+    <div class="option-stat">Survives losing 2 hosts, keeps serving with 1 down</div>
     <div class="option-stat">Min OSDs: 4</div>
     <ul style="font-size:0.84rem; margin-top:0.6rem;">
       <li>50% storage efficiency (vs 33%)</li>
-      <li>Higher durability</li>
       <li>Suited for large objects (backups, media)</li>
       <li>Higher CPU overhead for encode/decode</li>
     </ul>
   </div>
 </div>
 
-<!-- ── Implemented config ─────────────────────────────────────────── -->
-<h2>Implemented Configuration</h2>
+<h2 id="scalability">Scalability</h2>
 
-<pre>apiVersion: ceph.rook.io/v1
-kind: CephObjectStore
-metadata:
-  name: rook-ceph-rgw
-  namespace: rook-ceph
-spec:
-  metadataPool:
-    failureDomain: host
-    replicated:
-      size: 3
-      requireSafeReplicaSize: true
-    parameters:
-      compression_mode: none
-  dataPool:
-    failureDomain: host
-    erasureCoded:
-      dataChunks: 2
-      codingChunks: 2
-    parameters:
-      compression_mode: passive
-  preservePoolsOnDelete: true
-  gateway:
-    type: s3
-    port: 80
-    instances: 2
-    placement:
-      podAntiAffinity:
-        preferredDuringSchedulingIgnoredDuringExecution:
-        - weight: 100
-          podAffinityTerm:
-            labelSelector:
-              matchExpressions:
-              - key: app
-                operator: In
-                values:
-                - rook-ceph-rgw
-            topologyKey: kubernetes.io/hostname
-    resources:
-      limits:
-        memory: "2Gi"
-      requests:
-        cpu: "500m"
-        memory: "1Gi"</pre>
-
-<!-- ── Buckets ─────────────────────────────────────────────────────── -->
-<h2>Bucket Layout</h2>
-
-<table>
-  <thead><tr><th>Bucket</th><th>Lifecycle</th><th>Quota</th><th>Purpose</th></tr></thead>
-  <tbody>
-    <tr><td><code>restic-backups</code></td><td>Retain 30 days</td><td>500 GB</td><td>PostgreSQL WAL + home Restic snapshots</td></tr>
-    <tr><td><code>music-library</code></td><td>Indefinite</td><td>2 TB</td><td>Music library mirror</td></tr>
-    <tr><td><code>pictures</code></td><td>Indefinite</td><td>2 TB</td><td>Photo library mirror</td></tr>
-    <tr><td><code>atom-entries</code></td><td>Indefinite</td><td>—</td><td>Avro-encoded FreshRSS Atom entries, written by the <code>atom-entries-s3-sink</code> Kafka Connect connector (topic <code>atom.entries</code>, schema via Apicurio ccompat endpoint) — source for the news site's tag-filtered pipelines (e.g. issue #117's Review page)</td></tr>
-  </tbody>
-</table>
-
-<!-- ── Capacity ───────────────────────────────────────────────────── -->
-<h2>Capacity Planning</h2>
-
-<table>
-  <thead><tr><th>Pool</th><th>Encoding</th><th>Raw</th><th>Usable</th></tr></thead>
-  <tbody>
-    <tr><td>Metadata</td><td>3-way replication</td><td>~100 GB</td><td>~33 GB</td></tr>
-    <tr><td>Data</td><td>EC 2+2</td><td>~16 TB</td><td>~8 TB</td></tr>
-    <tr><td><strong>Total</strong></td><td></td><td><strong>~16 TB</strong></td><td><strong>~8 TB</strong></td></tr>
-  </tbody>
-</table>
-
-<!-- ── Scalability ────────────────────────────────────────────────── -->
-<h2>Scalability</h2>
-
-<p>Adding drives to an existing Ceph cluster is non-disruptive: update the CephCluster manifest to include new devices, Rook creates new OSDs, and Ceph rebalances automatically with no downtime.</p>
+<p>To add drives, add the new devices to the CephCluster manifest. Rook then creates the OSDs and Ceph rebalances the data without downtime.</p>
 
 <div class="callout callout-warn">
-  <strong>EC scheme is immutable after pool creation.</strong> Changing from ec:2+2 to ec:4+2
-  requires creating a new pool, migrating all data, and updating RGW — plan the scheme before
-  writing significant data.
+  <strong>The erasure coding scheme cannot be changed later.</strong> Moving from ec:2+2 to ec:4+2
+  needs a new pool and a copy of all the data.
 </div>
 
 <h3>Efficiency at scale</h3>
@@ -284,12 +357,14 @@ spec:
   </tbody>
 </table>
 <p style="font-size:0.85rem; color:var(--muted);">
-  Migrating from ec:2+2 to ec:4+2 becomes worthwhile at 8+ OSDs — it recovers ~5 TB of capacity
-  on an 8-OSD cluster with no additional hardware.
+  With 4 TB drives. ec:4+2 needs at least 6 hosts here, because each part goes to a different host. The
+  cluster has 4 storage hosts, so more drives in the same hosts are not enough.
 </p>
 
 <!-- ── Performance ────────────────────────────────────────────────── -->
 <h2>Performance Expectations</h2>
+
+<p>Estimates from the January 2026 design, not measurements.</p>
 
 <table>
   <thead><tr><th>Workload</th><th>EC 2+2</th><th>3× Replication</th></tr></thead>
@@ -300,18 +375,14 @@ spec:
   </tbody>
 </table>
 
-<!-- ── Access ─────────────────────────────────────────────────────── -->
-<h2>Access</h2>
-
-<table>
-  <thead><tr><th>Method</th><th>Endpoint</th></tr></thead>
-  <tbody>
-    <tr><td>External HTTPS</td><td><a href="https://s3.verticon.com">s3.verticon.com</a> — via kgateway (shared IP <code>192.168.0.224</code>, issue #108), path-style</td></tr>
-    <tr><td>HTTPRoute backend</td><td><code>rook-ceph-rgw-external</code> service · ClusterIP, no external IP (#157)</td></tr>
-    <tr><td>Internal cluster</td><td><code>rook-ceph-rgw-rook-ceph-rgw.rook-ceph.svc:80</code></td></tr>
-    <tr><td>mc CLI</td><td><code>mc ls ceph/</code> — <code>MC_HOST_ceph</code> set in devbox shell</td></tr>
-  </tbody>
-</table>
+<h2 id="references">Related</h2>
+<ul>
+  <li><a href="backups.html">Backups</a> — restic, PostgreSQL and media sync, with restore steps</li>
+  <li><a href="music-library-monitoring.html">Music Library Monitoring</a> — Prometheus and Grafana</li>
+  <li><a href="networking.html">Networking</a> — how <code>s3.verticon.com</code> is routed</li>
+  <li><a href="https://docs.ceph.com/en/reef/radosgw/">Ceph Object Gateway</a> and its <a href="https://docs.ceph.com/en/reef/radosgw/s3/">S3 API</a></li>
+  <li><a href="https://rook.io/docs/rook/latest-release/Storage-Configuration/Object-Storage-RGW/object-storage/">Rook object storage</a></li>
+</ul>
 
 <hr>
 <p style="font-size:0.82rem; color:var(--muted);">

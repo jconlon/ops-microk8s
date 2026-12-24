@@ -85,4 +85,4 @@ Always include a `<strong>` label as the first child.
 - **No external CDN dependencies** — the docs work offline.
 - **Always include the breadcrumb** — `ops-microk8s › Page Title` linking back to `index.html`.
 - **Always include the footer `<hr>` + back link** at the bottom of every page.
-- **`mc` commands use no prefix** — Claude Code sessions run inside the devbox shell; never write `devbox run -- mc`.
+- **Use rclone, not `mc`, for Ceph S3** — write `cd ~/dotfiles`, then `devbox run -- just rclone <args>`; the dotfiles devbox has the nushell that recipe needs. See `object-storage-design.html`.

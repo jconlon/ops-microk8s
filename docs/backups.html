@@ -144,7 +144,7 @@
 
 <div class="breadcrumb"><a href="index.html">← Docs</a></div>
 <h1>Backups</h1>
-<p class="subtitle">ops-microk8s · Three independent backup strategies · Updated 2026-05-12</p>
+<p class="subtitle">ops-microk8s · Three independent backup strategies · Updated 2026-12-24</p>
 
 <div class="toc">
   <h4>Contents</h4>
@@ -162,7 +162,7 @@
 <!-- ── Overview ───────────────────────────────────────────────────── -->
 <h2 id="overview">Overview</h2>
 
-<p>Three independent strategies cover different data categories. All targets land in Ceph RGW (<code>s3.verticon.com</code>) — the cluster's internal S3-compatible object store.</p>
+<p>Three independent strategies cover different data categories. All targets land in Ceph RGW (<code>s3.verticon.com</code>) — the cluster's S3-compatible <a href="object-storage-design.html">object store</a>.</p>
 
 <table>
   <thead><tr><th>Strategy</th><th>What</th><th>Bucket</th><th>Retention</th><th>Mechanism</th></tr></thead>
@@ -182,7 +182,7 @@
       <td>Barman continuous streaming from primary</td>
     </tr>
     <tr>
-      <td><span class="badge badge-green">mc mirror</span></td>
+      <td><span class="badge badge-green">rclone sync</span></td>
       <td><code>~/Music</code> and <code>~/Pictures/pictures</code></td>
       <td><code>music-library</code> · <code>pictures</code></td>
       <td>Mirror: local deletes reach the bucket; overwritten/deleted objects kept 30 days (versioning). Not a backup</td>
@@ -193,8 +193,8 @@
 
 <div class="callout callout-note">
   <strong>All backups use Ceph RGW as the backend.</strong> If the Ceph cluster is degraded,
-  new backups will fail but existing snapshots remain intact — Ceph stores 3× replicated copies
-  across the four Dell R320 storage nodes (gold, squid, puffer, carp).
+  new backups will fail but existing snapshots remain intact — Ceph splits each object into four parts (erasure
+  coding 2+2) on the four Dell R320 storage nodes (gold, squid, puffer, carp), and any two parts can rebuild it.
 </div>
 
 <!-- ── Restic ──────────────────────────────────────────────────────── -->
@@ -291,6 +291,7 @@ This enables point-in-time recovery (PITR) to any second within the retention wi
   <tbody>
     <tr><td>Destination</td><td><code>s3://postgresql-backups/production/</code></td></tr>
     <tr><td>S3 endpoint</td><td><code>http://rook-ceph-rgw-rook-ceph-rgw.rook-ceph.svc:80</code> (internal)</td></tr>
+    <tr><td>Base backup</td><td>Daily at 08:00 UTC (3 AM EST, 4 AM EDT)</td></tr>
     <tr><td>Retention</td><td>30 days</td></tr>
     <tr><td>WAL compression</td><td>gzip · 2 parallel streams</td></tr>
     <tr><td>Data compression</td><td>gzip · 2 parallel jobs</td></tr>
@@ -333,27 +334,27 @@ kubectl cnpg status production-postgresql -n postgresql-system | grep -A5 "WAL"<
 <!-- ── Media sync ──────────────────────────────────────────────────── -->
 <h2 id="media">Media Sync — Music &amp; Pictures</h2>
 
-<p>Two nightly <code>mc mirror</code> jobs keep the media libraries in sync with Ceph RGW.
+<p>Two nightly rclone jobs (<code>ops media sync</code>, in <code>scripts/media.nu</code>) keep the media libraries in sync with Ceph RGW.
 These are mirrors, not backups — deleted local files are deleted from the bucket too. The buckets are versioned, so overwritten and deleted objects are kept for 30 days. There is no restic backup of these folders today (planned in <a href="https://github.com/jconlon/ops-microk8s/issues/208">#208</a>).</p>
 
 <div class="grid-2">
   <div class="card">
     <div class="card-title" style="color:var(--accent)">Music Library</div>
-    <p style="font-size:0.88rem; color:var(--muted); margin-bottom:0.5rem;">~72 GB · ~3,200 objects</p>
+    <p style="font-size:0.88rem; color:var(--muted); margin-bottom:0.5rem;">73 GiB · 3,265 objects (2026-12-24)</p>
     <table style="font-size:0.85rem; margin:0">
       <tr><td style="color:var(--muted); padding:0.2rem 0.6rem 0.2rem 0">Source</td><td><code>~/Music</code></td></tr>
-      <tr><td style="color:var(--muted); padding:0.2rem 0.6rem 0.2rem 0">Bucket</td><td><code>ceph-rgw/music-library</code></td></tr>
-      <tr><td style="color:var(--muted); padding:0.2rem 0.6rem 0.2rem 0">Schedule</td><td>Daily · 2:00 AM</td></tr>
+      <tr><td style="color:var(--muted); padding:0.2rem 0.6rem 0.2rem 0">Bucket</td><td><code>music-library</code></td></tr>
+      <tr><td style="color:var(--muted); padding:0.2rem 0.6rem 0.2rem 0">Schedule</td><td>Daily · 12:00 AM</td></tr>
       <tr><td style="color:var(--muted); padding:0.2rem 0.6rem 0.2rem 0">Log</td><td><code>/var/log/music-sync.log</code></td></tr>
     </table>
   </div>
   <div class="card">
     <div class="card-title" style="color:var(--accent)">Pictures</div>
-    <p style="font-size:0.88rem; color:var(--muted); margin-bottom:0.5rem;">Growing</p>
+    <p style="font-size:0.88rem; color:var(--muted); margin-bottom:0.5rem;">15 GiB · 8,120 objects (2026-12-24)</p>
     <table style="font-size:0.85rem; margin:0">
       <tr><td style="color:var(--muted); padding:0.2rem 0.6rem 0.2rem 0">Source</td><td><code>~/Pictures/pictures</code></td></tr>
-      <tr><td style="color:var(--muted); padding:0.2rem 0.6rem 0.2rem 0">Bucket</td><td><code>ceph-rgw/pictures</code></td></tr>
-      <tr><td style="color:var(--muted); padding:0.2rem 0.6rem 0.2rem 0">Schedule</td><td>Daily · 3:00 AM</td></tr>
+      <tr><td style="color:var(--muted); padding:0.2rem 0.6rem 0.2rem 0">Bucket</td><td><code>pictures</code></td></tr>
+      <tr><td style="color:var(--muted); padding:0.2rem 0.6rem 0.2rem 0">Schedule</td><td>Daily · 12:30 AM</td></tr>
       <tr><td style="color:var(--muted); padding:0.2rem 0.6rem 0.2rem 0">Log</td><td><code>/var/log/pictures-sync.log</code></td></tr>
     </table>
   </div>
@@ -371,9 +372,8 @@ These are mirrors, not backups — deleted local files are deleted from the buck
 <pre># Check timer status
 systemctl list-timers music-sync.timer pictures-sync.timer
 
-# Check bucket contents via mc
-mc ls ceph-rgw/music-library --summarize
-mc ls ceph-rgw/pictures --summarize
+# Compare the local folders with the buckets (read-only)
+just media-check
 
 # Run a sync immediately
 sudo systemctl start music-sync.service
@@ -388,16 +388,21 @@ tail -f /var/log/pictures-sync.log</pre>
 
 <div class="timeline">
   <div class="tl-item">
-    <div class="tl-time">2:00 AM daily</div>
+    <div class="tl-time">12:00 AM daily</div>
     <div class="tl-title">Music sync</div>
-    <div class="tl-body"><code>~/Music</code> → <code>ceph-rgw/music-library</code> via mc mirror</div>
+    <div class="tl-body"><code>~/Music</code> → <code>music-library</code> with rclone</div>
+  </div>
+  <div class="tl-item">
+    <div class="tl-time">12:30 AM daily</div>
+    <div class="tl-title">Pictures sync</div>
+    <div class="tl-body"><code>~/Pictures/pictures</code> → <code>pictures</code> with rclone</div>
   </div>
   <div class="tl-item">
     <div class="tl-time">3:00 AM daily</div>
-    <div class="tl-title">Restic backup + Pictures sync</div>
+    <div class="tl-title">Restic backup + PostgreSQL base backup</div>
     <div class="tl-body">
       <code>/home/jconlon</code> → <code>restic-backups</code> (incremental snapshot)<br>
-      <code>~/Pictures/pictures</code> → <code>ceph-rgw/pictures</code> via mc mirror
+      All databases → <code>postgresql-backups</code> (4 AM in summer)
     </div>
   </div>
   <div class="tl-item">
@@ -451,14 +456,14 @@ kubectl cnpg status production-postgresql -n postgresql-system
 kubectl cnpg backup list production-postgresql -n postgresql-system
 
 # S3 bucket contents (base backups + WAL segments)
-mc ls ceph-rgw/postgresql-backups/ --recursive --summarize</pre>
+cd ~/dotfiles
+devbox run -- just rclone size ceph:postgresql-backups</pre>
 
 <h3>Media sync</h3>
 <pre>systemctl status music-sync.service pictures-sync.service
 tail -50 /var/log/music-sync.log
 tail -50 /var/log/pictures-sync.log
-mc ls ceph-rgw/music-library --summarize
-mc ls ceph-rgw/pictures --summarize</pre>
+just media-check</pre>
 
 <!-- ── Restore ─────────────────────────────────────────────────────── -->
 <h2 id="restore">Restore Procedures</h2>
@@ -526,11 +531,17 @@ EOF</pre>
 </div>
 
 <h3>Restore media from Ceph RGW</h3>
-<pre># Restore music from Ceph bucket
-mc mirror ceph-rgw/music-library ~/Music
+<p>Stop the sync timers first: a sync with an incomplete source folder deletes files from the bucket.
+<code>copy</code> adds missing files and replaces files that differ, but deletes nothing. Preview with <code>--dry-run</code>.</p>
+<pre>sudo systemctl stop music-sync.timer pictures-sync.timer
 
-# Restore pictures from Ceph bucket
-mc mirror ceph-rgw/pictures ~/Pictures/pictures</pre>
+cd ~/dotfiles
+devbox run -- just rclone copy ceph:music-library /home/jconlon/Music --dry-run
+devbox run -- just rclone copy ceph:pictures /home/jconlon/Pictures/pictures --dry-run
+
+# Run them again without --dry-run, check the result, then restart the timers
+cd ~/git/ops-microk8s && just media-check
+sudo systemctl start music-sync.timer pictures-sync.timer</pre>
 
 <hr>
 <p style="font-size:0.82rem; color:var(--muted);">

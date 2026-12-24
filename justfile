@@ -207,7 +207,7 @@ nodes-docs:
 backup-docs:
     xdg-open docs/backups.html
 
-# Open the object storage design in a browser
+# Open the object storage (Ceph S3, rclone) reference in a browser
 object-storage-docs:
     xdg-open docs/object-storage-design.html
 
