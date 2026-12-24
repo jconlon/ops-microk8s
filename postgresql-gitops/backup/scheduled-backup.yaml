@@ -8,8 +8,10 @@ metadata:
     app.kubernetes.io/component: backup
     app.kubernetes.io/part-of: postgresql
 spec:
-  # Daily backups at 2 AM
-  schedule: "0 2 * * *"
+  # Daily at 08:00 UTC: 3 AM Eastern in winter (EST), 4 AM in summer (EDT).
+  # Six fields, seconds first (not normal cron). The operator runs in UTC, and
+  # its webhook refuses a CRON_TZ= prefix (tested on 1.26.0). See #202.
+  schedule: "0 0 8 * * *"
   backupOwnerReference: self
   cluster:
     name: production-postgresql

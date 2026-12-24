@@ -8,7 +8,7 @@ This directory contains the configuration for automated PostgreSQL backups using
 - **S3 Endpoint**: `http://rook-ceph-rgw-rook-ceph-rgw.rook-ceph.svc:80` (in-cluster)
 - **S3 Bucket**: `postgresql-backups` (on Ceph RGW)
 - **Destination Path**: `s3://postgresql-backups/production/`
-- **Schedule**: Daily at 2 AM
+- **Schedule**: Daily at 08:00 UTC (3 AM EST, 4 AM EDT)
 - **Retention**: 30 days
 - **Compression**: gzip for both WAL and data
 - **Target**: Primary instance
@@ -101,7 +101,7 @@ spec:
 
 ## Files
 
-- `scheduled-backup.yaml` — Daily backup schedule (2 AM, with immediate trigger on creation)
+- `scheduled-backup.yaml` — Daily backup schedule (08:00 UTC = 3 AM EST / 4 AM EDT, with immediate trigger on creation)
 - `../cluster/production-postgresql-cluster.yaml` — Cluster with barmanObjectStore configuration
 
 ## Troubleshooting
