@@ -1,0 +1,71 @@
+# Teller config for ArgoCD repository credentials (issues #204, #205)
+# One env var per repository, named ARGOCD_REPO_TOKEN_<REPO NAME> (upper case,
+# every character that is not a letter or digit becomes _). `ops argocd add-repo`
+# derives the name from the URL.
+#
+# argocd-repo-ops-microk8s is a GitHub fine-grained PAT: only the repository
+# jconlon/ops-microk8s, only "Contents: read-only". Created 2026-12-24 (v1) and
+# never handled by agents. It must be one line with no whitespace: add-repo refuses
+# anything else.
+
+project: ops-microk8s
+
+providers:
+  google_secretmanager:
+    env:
+      ARGOCD_REPO_TOKEN_OPS_MICROK8S:
+        path: projects/1000827005146/secrets/argocd-repo-ops-microk8s/versions/latest
+
+# Add or update the credential in ArgoCD (needs `ops argocd login` and a valid
+# gcloud login). The token is never printed and never in argv, add-repo refuses an
+# argocd login that skips TLS verification, and ArgoCD tests the token against GitHub before it stores it:
+#
+#   just argocd-add-repo https://github.com/jconlon/ops-microk8s
+#   ops argocd list-repo      # INSECURE false, status Successful
+#
+# While the GitHub repo is public that test catches an invalid or expired token,
+# but not a valid token without access to this repo (GitHub lets any valid token
+# read a public repo). Run the command again once the repo is private.
+#
+# EXPIRY: a fine-grained PAT expires. When it does, ArgoCD can no longer fetch
+# the (private) repo: every Application that uses it goes to sync status Unknown
+# with a ComparisonError; running workloads are not affected. Record the expiry
+# date in docs/plans/2026-12-24-private-repo.md and rotate before it.
+# `just argocd-sync-check` shows the failure.
+#
+# Rotation:
+#   1. GitHub: Settings > Developer settings > Fine-grained tokens: create a new
+#      token (this repo only, Contents: read-only), or regenerate the old one
+#      (that revokes the old value at once: do steps 2-3 straight away).
+#   2. Add it as a new version of argocd-repo-ops-microk8s in GSM.
+#   3. just argocd-add-repo https://github.com/jconlon/ops-microk8s
+#      (a refused token leaves the stored credential unchanged)
+#   4. Hard-refresh one app, then `just argocd-sync-check`.
+#   5. Revoke the old PAT on GitHub, disable the old GSM version, and record the
+#      new expiry date.
+#
+# BOOTSTRAP FALLBACK, cluster rebuild only (ArgoCD not up yet, so add-repo cannot
+# run). Needs only kubeconfig and the argocd namespace. It does NOT test the
+# token: a wrong one shows up later as ComparisonErrors. Do not run this if
+# add-repo already created a Secret for the URL: the Secret names differ, so one
+# repo would get two Secrets. Running add-repo after it is fine (ArgoCD finds the
+# Secret by URL and updates it in place) and is how to validate and rotate the
+# token. The token goes to kubectl on stdin (printf is a bash builtin). The checks
+# for an unset or empty token, and for whitespace in it (the same rule as
+# add-repo), come before the pipeline, because inside it kubectl would still apply
+# a Secret with a bad password:
+#
+# teller run --config teller/.teller-argocd.yml -- bash -c '
+#   set -eo pipefail
+#   : "${ARGOCD_REPO_TOKEN_OPS_MICROK8S:?}"
+#   case "$ARGOCD_REPO_TOKEN_OPS_MICROK8S" in
+#     *[[:space:]]*) echo "the token contains whitespace; nothing applied" >&2; exit 2 ;;
+#   esac
+#   printf %s "$ARGOCD_REPO_TOKEN_OPS_MICROK8S" | kubectl create secret generic repo-ops-microk8s \
+#     --namespace argocd --from-literal=type=git \
+#     --from-literal=url=https://github.com/jconlon/ops-microk8s \
+#     --from-literal=username=jconlon --from-file=password=/dev/stdin \
+#     --dry-run=client -o yaml |
+#   kubectl label --local -f - argocd.argoproj.io/secret-type=repository -o yaml |
+#   kubectl apply --server-side -f -
+# '

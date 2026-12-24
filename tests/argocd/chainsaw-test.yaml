@@ -152,3 +152,53 @@ spec:
           status:
             health:
               status: Healthy
+---
+# Separate Tests, so that one failing does not hide the results of the others.
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: argocd-apps-syncing
+spec:
+  description: >-
+    No Application has stopped syncing (sync status Unknown or a ComparisonError,
+    e.g. an expired repo credential). Such an app stays Healthy, so the health
+    asserts above do not notice it. OutOfSync only warns (#204, #205).
+  concurrent: false
+  steps:
+  - name: no-unknown-or-comparison-error
+    try:
+    - script:
+        timeout: 60s
+        content: nu ../../ops argocd sync-check
+---
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: argocd-repo-secrets-tls-verified
+spec:
+  description: >-
+    No ArgoCD repository/repo-creds Secret skips TLS or host key verification or
+    forces plain HTTP, and there is at least one such Secret (#205).
+    Expected to fail until the freshrss Secret repo-26402675 is fixed.
+  concurrent: false
+  steps:
+  - name: repo-secrets-tls-verified
+    try:
+    - script:
+        timeout: 30s
+        content: |
+          # The template reads only the name and the three flags, never a credential.
+          OUT=$(kubectl get secret -n argocd -l 'argocd.argoproj.io/secret-type in (repository,repo-creds)' \
+            -o go-template='{{range .items}}{{.metadata.name}}{{with .data}}{{with .insecure}} insecure={{. | base64decode}}{{end}}{{with .insecureIgnoreHostKey}} insecureIgnoreHostKey={{. | base64decode}}{{end}}{{with .insecureOCIForceHttp}} insecureOCIForceHttp={{. | base64decode}}{{end}}{{end}}{{"\n"}}{{end}}') \
+            || { echo "FAIL: cannot list the ArgoCD repository Secrets"; exit 1; }
+          [ -n "$OUT" ] || { echo "FAIL: no ArgoCD repository Secret found (wrong label or namespace?)"; exit 1; }
+          BAD=$(printf '%s\n' "$OUT" | awk '{ for (i = 2; i <= NF; i++) if ($i !~ /=(false)?$/) print $1, $i }')
+          if [ -n "$BAD" ]; then
+            echo "FAIL: TLS or host key verification is off on:"
+            echo "$BAD"
+            case "$BAD" in *repo-26402675*)
+              echo "repo-26402675 (jconlon/freshrss) is known: this test stays red until the user fixes that Secret, see #205" ;;
+            esac
+            exit 1
+          fi
+          echo "PASS: all $(printf '%s\n' "$OUT" | wc -l) ArgoCD repository Secrets verify TLS"

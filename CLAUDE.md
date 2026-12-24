@@ -311,7 +311,7 @@ ops-microk8s/
 │   ├── freshrss.nu               # `ops freshrss` — FreshRSS DB access + link publishing
 │   ├── github.nu                 # `ops github` — view an issue in this repo; `issues-all`: cross-repo GitHub issue list
 │   ├── kafka.nu                  # `ops kafka` — Apicurio schema queries
-│   ├── lint.nu                   # `ops lint` — YAML duplicate keys, gitleaks secret scan
+│   ├── lint.nu                   # `ops lint` — YAML duplicate keys, gitleaks secret scan, argocd credential handling
 │   ├── loki.nu                   # `ops loki` — syslog/journal/iDRAC queries
 │   ├── media.nu                  # `ops media` — rclone mirror of ~/Music, ~/Pictures to Ceph (#196)
 │   ├── decode_atom_entries.py    # Avro decoder used by `ops freshrss update-review`
@@ -322,6 +322,7 @@ ops-microk8s/
 │   └── restic/                   # Restic backup scripts and systemd units
 ├── teller/                       # Teller configs: Google Secret Manager → K8s secrets
 │   ├── .teller-apicurio.yml      # Apicurio DB role + operator DB credentials
+│   ├── .teller-argocd.yml        # ArgoCD repo credentials: read-only GitHub PAT for this repo (#204, #205)
 │   ├── .teller-argo-events.yml   # git-push webhook bearer token (issue #141)
 │   ├── .teller-argo-workflows.yml # Harbor robot account for Argo Workflows push/pull
 │   ├── .teller-cert-manager.yml  # Cloudflare DNS-01 API token (issue #109)
@@ -482,6 +483,9 @@ _Project-specific instructions and facts—use only within this repository:_
   - `just gpu-status` — GPU allocatable resources on whale
   - `just pods-unhealthy` — all non-running pods cluster-wide
   - `just lint-yaml` — fail on duplicate keys in repo YAML files (no cluster access, #162)
+  - `just argocd-sync-check` — fail if any ArgoCD app has stopped syncing (sync `Unknown` or a `ComparisonError`; such an app stays Healthy); OutOfSync only warns, `--strict` fails on it too (#205)
+  - `just argocd-add-repo <url>` — add/update an ArgoCD repo credential from GSM (`teller/.teller-argocd.yml`); token never printed or in argv; refuses (exit 2) if the argocd login for `argocd.verticon.com` is missing or skips TLS verification (#205). Changes the live ArgoCD: the user runs it
+  - `just lint-argocd` — fail if `scripts/*.nu` turns off argocd TLS verification or passes a password, secret, token or authorization header in argv (#205)
   - `just lint-secrets` — gitleaks secret scan of the working tree, values redacted (`--history` for all commits, `--staged` for staged changes)
   - `just install-hooks` — opt-in, once per clone: install the pre-commit secret scan
   - Use raw `kubectl` only for queries not covered by the above.

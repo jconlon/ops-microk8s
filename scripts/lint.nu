@@ -5,6 +5,7 @@
 # Usage:
 #   ops lint yaml [paths...]
 #   ops lint secrets [--staged | --history]
+#   ops lint argocd
 #   ops lint install-hook [--force]
 
 # Repo-relative paths that `ops lint yaml` (no-arg mode) does not check.
@@ -310,6 +311,65 @@ def staged-allow-lines [root: string] {
         }
     }
     $out
+}
+
+# Find unsafe argocd credential handling in scripts/*.nu (issue #205)
+#
+# Fails (exit 1) on a line that turns off TLS or host key verification for
+# argocd, or that passes a credential in argv, where `ps` shows it: a value after
+# --password or any --*secret* flag (variable, expression or literal, also as list
+# items), any use of argocd's bearer/auth token or current/new password flags, or
+# a --header or -H holding Authorization or Bearer. Comment lines are skipped. Checks
+# line by line, so a flag and its value on separate lines are not seen, nor are
+# the generic flags (insecure, plaintext) or an unquoted literal value when
+# `argocd` is not earlier on the same line, nor a header held in a variable.
+#
+# One exception: the `argocd login` call in scripts/argocd.nu still passes the
+# admin password in argv (out of scope in #205, needs its own fix). Only that one
+# flag is excepted; a second one on the same line is reported.
+#
+# Usage:
+#   ops lint argocd
+#
+def "main lint argocd" [] {
+    let root = (try { ^git rev-parse --show-toplevel | str trim } catch { "" })
+    let files = if $root == "" { [] } else { glob ($root | path join "scripts" "*.nu") | sort }
+    if ($files | is-empty) {
+        print -e "ops lint argocd: no scripts/*.nu found (not inside this git repository?)"
+        exit 2
+    }
+    let hits = ($files | each {|f|
+        open --raw $f | decode utf-8 | lines | enumerate
+        | where {|r| not ($r.item =~ '^\s*#') }
+        | each {|r|
+            # [x] in a pattern keeps it from matching its own source line
+            let login = (($f | path basename) == "argocd.nu") and ($r.item =~ '^\s*run-external "argocd" "login" .*"--passwor[d]" \$password(\s|$)')
+            let tls_off = ($r.item =~ '--insecure-(skip-server-verificatio[n]|ignore-host-ke[y]|oci-force-htt[p])') or ($r.item =~ '\bargocd\b.*--(insecur[e]|plaintex[t])(?![\w-])')
+            # On the excepted login line, drop its one known flag and check the rest
+            let rest = if $login { $r.item | str replace --regex '"--passwor[d]" \$password(?=\s|$)' '' } else { $r.item }
+            let has_value = {|flag| [
+                ($flag + '["'']?[\s=,]+["'']?(?:\$|\((?!-))')                  # a variable or expression; not a `--flag (-f)` parameter
+                ('["'']' + $flag + '(?:["''][\s,]+["'']?|=)[^\s"''\])-]')       # a quoted flag, then a literal
+                ('\bargocd\b.*' + $flag + '[\s=]+["'']?[^\s"''(-]')            # an unquoted flag in an argocd call, then a literal
+            ] | any {|p| $rest =~ $p } }
+            let why = if $tls_off {
+                "turns off TLS or host key verification"
+            } else if $r.item =~ '--(bearer|auth)-toke[n]' {
+                "passes a token in argv"
+            } else if ($r.item =~ '(?i)--heade[r]\b.*\b(authorizatio[n]|beare[r])\b') or ($r.item =~ '(?<![\w-])-[H].*(?i:authorizatio[n]|beare[r])\b') {
+                "passes an authorization header in argv"
+            } else if ($r.item =~ '--(current|new)-passwor[d]') or (do $has_value '--passwor[d]') {
+                "passes a password in argv"
+            } else if (do $has_value '--[\w-]*secre[t][\w-]*') {
+                "passes a secret in argv"
+            } else { "" }
+            { at: $"scripts/($f | path basename):($r.index + 1)", why: $why }
+        }
+        | where why != ""
+    } | flatten)
+    for h in $hits { print $"($h.at): ($h.why)" }
+    print -e $"ops lint argocd: checked ($files | length) files, ($hits | length) findings"
+    if ($hits | is-not-empty) { exit 1 }
 }
 
 # Marker line that identifies the installed stub (keep it in HOOK_STUB)

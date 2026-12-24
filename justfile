@@ -27,6 +27,10 @@ lint-yaml:
 lint-secrets *flags:
     ops lint secrets {{flags}}
 
+# Fail if scripts/*.nu turns off argocd TLS verification or passes a credential in argv (issue #205)
+lint-argocd:
+    ops lint argocd
+
 # Install the gitleaks pre-commit hook stub in the git hooks dir (--force backs up an existing hook)
 install-hooks *flags:
     ops lint install-hook {{flags}}
@@ -66,6 +70,15 @@ argocd-login:
 # List all ArgoCD applications
 argocd-apps:
     ops argocd list-app
+
+# Add/update an ArgoCD repo credential from GSM via teller, e.g. just argocd-add-repo https://github.com/jconlon/ops-microk8s
+[positional-arguments]
+argocd-add-repo url *flags:
+    @ops argocd add-repo "$@"
+
+# Read-only: fail if any ArgoCD app has stopped syncing (Unknown/ComparisonError); --strict fails on OutOfSync too
+argocd-sync-check *flags:
+    ops argocd sync-check {{flags}}
 
 # ── PostgreSQL ────────────────────────────────────────────────────────────────
 

@@ -159,6 +159,7 @@ python script.py
 # Repo lint (no cluster access)
 just lint-yaml                # duplicate keys in YAML files (#162)
 just lint-secrets             # gitleaks secret scan, redacted (--history for all commits)
+just lint-argocd              # unsafe argocd credential handling in scripts/*.nu (#205)
 just install-hooks            # opt-in pre-commit secret scan, once per clone
 ```
 
