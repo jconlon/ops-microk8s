@@ -6,25 +6,27 @@ Tracking file for the cut-over. Background and the full list of what reads the r
 
 ## A. Prepare (repo still public)
 
-- [x] USER: create the PAT (2026-12-24): fine-grained, this repo only, Contents read-only, in GSM as `argocd-repo-ops-microk8s` version 1. #205 calls it `argocd-repo-ops-microk8s-token`; the name without `-token` is the real one.
-- [ ] USER: fill in the PAT's expiry date (GitHub's token settings page shows it). Do not switch while this is blank. **PAT expires on: ____-__-__**
-- [ ] USER: fix the freshrss credential, Secret `argocd/repo-26402675` (`insecure: true`). Until then the test `argocd-repo-secrets-tls-verified` is red, and a suite that is already red can hide a real failure during the cut-over. Either option from #205:
+- [x] USER: create the PAT (2026-12-24): fine-grained, this repo only, Contents read-only, in GSM as `argocd-repo-ops-microk8s` version 2 (enabled). Version 1 was not a GitHub token (401) and is already disabled. #205 calls the secret `argocd-repo-ops-microk8s-token`; the name without `-token` is the real one.
+- [x] Version 2 checked through teller (2026-12-24): one line, no whitespace, `github_pat_` prefix, and GitHub answers 200 on this repo. This proves the token is valid, not that it can read the repo once private.
+- [x] PAT expiry: **none**. USER chose a token without an expiration (decided 2026-12-24). This matches GitHub, which sends no `github-authentication-token-expiration` header for version 2. The token stays valid until it is revoked, so revoke it on GitHub if it may have leaked.
+- [x] (done 2026-12-24 with option (a): no `insecure` key left, the repo is Successful with INSECURE false, the 3 freshrss-repo apps are Synced, `just test-suite argocd` passes 3 of 3) Fix the freshrss credential, Secret `argocd/repo-26402675` (`insecure: true`). Either option from #205:
   - (a) no token needed: `kubectl patch secret repo-26402675 -n argocd --type json -p '[{"op":"remove","path":"/data/insecure"}]'`
   - (b) put its token in GSM, map it in `teller/.teller-argocd.yml` as `ARGOCD_REPO_TOKEN_FRESHRSS`, and run `just argocd-add-repo https://github.com/jconlon/freshrss`
-- [ ] `just test` is fully green after that fix, `argocd-repo-secrets-tls-verified` included
-- [ ] #205 code committed and pushed: `ops argocd add-repo`, `teller/.teller-argocd.yml`, `ops lint argocd`
-- [ ] Sync test committed and pushed: `ops argocd sync-check` and the test `argocd-apps-syncing` (passed on 2026-12-24, 70 of 70 Synced)
-- [ ] USER: delete the three old argocd contexts, which skip TLS verification: `argocd context 10.152.183.205 --delete`, `argocd context argocd.local --delete`, `argocd context 192.168.0.200 --delete`. If one of them was the current context, `ops argocd login` in the next step sets a new one.
-- [ ] USER: `ops argocd login` (answer no to any TLS warning), then `just argocd-add-repo https://github.com/jconlon/ops-microk8s`
-- [ ] Verify: `ops argocd list-repo` shows the repo with INSECURE false and status Successful; `just argocd-sync-check --strict` passes, the 65 apps included
-- [ ] USER: on GitHub's token settings page, check that the ArgoCD PAT lists this repo with Contents: read. ArgoCD cannot prove this while the repo is public, because GitHub lets any valid token read a public repo.
-- [ ] USER: check the type, repo access and expiry of `github-pat` (Argo Workflows; it needs contents and pull request write on this repo)
-- [ ] USER: decide on `.github/workflows/claude-code-review.yml` (19 of its 21 runs failed; private runs use the Actions allowance)
-- [ ] `just lint-secrets --history` is clean, and `just install-hooks` has been run in each working clone
+- [x] All 18 test suites pass after that fix (2026-12-24), `argocd-repo-secrets-tls-verified` included. They were run three at a time: 17 passed, and `kafka` failed once (the test consumer read nothing within its 10 s limit) and then passed twice when run alone.
+- [x] #205 code committed and pushed (`3389450`): `ops argocd add-repo`, `teller/.teller-argocd.yml`, `ops lint argocd`
+- [x] Sync test committed and pushed (`3389450`): `ops argocd sync-check` and the test `argocd-apps-syncing` (passed on 2026-12-24, 70 of 70 Synced)
+- [x] (done 2026-12-24; only `argocd.verticon.com` is left, it is current, and has no `insecure`, `plain-text` or `core`) USER: delete the three old argocd contexts, which skip TLS verification: `argocd context 10.152.183.205 --delete`, `argocd context argocd.local --delete`, `argocd context 192.168.0.200 --delete`. If one of them was the current context, `ops argocd login` in the next step sets a new one.
+- [x] (done 2026-12-24, add-repo run by USER) `ops argocd login` (answer no to any TLS warning), then `just argocd-add-repo https://github.com/jconlon/ops-microk8s`
+- [x] (done 2026-12-24: Successful, INSECURE false, Secret `argocd/repo-4064178268`; 70 of 70 apps Synced; `just test-suite argocd` 3 of 3) Verify: `ops argocd list-repo` shows the repo with INSECURE false and status Successful; `just argocd-sync-check --strict` passes, the 65 apps included
+- [x] (confirmed by USER on GitHub's token page, 2026-12-24) The ArgoCD PAT lists this repo with Contents: read-only. At first USER saw a token there with no permissions and no repository access. ArgoCD cannot prove the access while the repo is public, because GitHub lets any valid token read a public repo; the `add-repo` run in section C is the real test.
+- [x] (checked 2026-12-24) `github-pat` (Argo Workflows): GitHub answers 200 with scopes `project, repo`, so it is a scope-based token (classic type), not a fine-grained one. `repo` covers private repos, contents and pull request write. GitHub sends no expiry header, so it appears to have no expiration.
+- [x] `.github/workflows/claude-code-review.yml` removed (USER, 2026-12-24; 19 of its 21 runs had failed). `claude.yml` stays.
+- [x] `just lint-secrets --history` is clean (2026-12-24), and the pre-commit hook is installed in the mullet clone
+- [ ] USER: run `just install-hooks` in any other working clone
 
 ## B. Switch (USER, at a quiet time, nothing being pushed)
 
-- [ ] Every step in A is done: the PAT expiry date is filled in and `just test` is green
+- [ ] Every step in A is done and `just test` is green
 - [ ] GitHub: Settings > General > Danger Zone > Change visibility > Private
 
 ## C. Verify straight away
@@ -55,9 +57,9 @@ Hard-refresh before trusting the sync check. Old results stay visible until Argo
 ## Open decisions (USER)
 
 - [ ] Accept losing GitHub secret scanning and push protection? gitleaks becomes the only scan.
-- [ ] How to be reminded before the ArgoCD PAT expires (calendar entry or an alert)
-- [ ] `github-pat`: expiry date, and who renews it
-- [ ] `claude-code-review.yml`: fix or remove
+- [x] Reminder before the ArgoCD PAT expires: not needed, the token has no expiration (USER, 2026-12-24)
+- [x] `github-pat` expiry: GitHub reports none (2026-12-24), so no renewal is planned
+- [x] `claude-code-review.yml`: removed (USER, 2026-12-24)
 - [ ] GitHub plan: protected branches on a private repo need GitHub Pro
 - [ ] Clones on other machines need a GitHub login to pull
 - [ ] freshrss credential (Secret `repo-26402675`): rotate its token if the old `add-repo` was ever used? (Fixing `insecure: true` is a step in A.)
