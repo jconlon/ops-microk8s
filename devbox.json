@@ -15,7 +15,9 @@
     "python@latest",
     "uv@latest",
     "xclip@latest",
-    "gitleaks@8.30.1"
+    "gitleaks@8.30.1",
+    "rclone@1.75.1",
+    "awscli2@2.36.31"
   ],
   "shell": {
     "init_hook": [

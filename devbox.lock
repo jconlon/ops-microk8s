@@ -87,6 +87,56 @@
         }
       }
     },
+    "awscli2@2.36.31": {
+      "last_modified": "2026-12-17T07:46:21Z",
+      "resolved": "github:NixOS/nixpkgs/1e69be93f90631933f1b6cb823bc985c152d2575#awscli2",
+      "source": "devbox-search",
+      "version": "2.36.31",
+      "systems": {
+        "aarch64-darwin": {
+          "outputs": [
+            {
+              "name": "out",
+              "path": "/nix/store/glappqx005pmb9ydwfjb55d19aalg59v-awscli2-2.36.31",
+              "default": true
+            },
+            {
+              "name": "dist",
+              "path": "/nix/store/msvbb9cl6p6p92pw9s37c0xlvx7s1cr0-awscli2-2.36.31-dist"
+            }
+          ],
+          "store_path": "/nix/store/glappqx005pmb9ydwfjb55d19aalg59v-awscli2-2.36.31"
+        },
+        "aarch64-linux": {
+          "outputs": [
+            {
+              "name": "out",
+              "path": "/nix/store/1rv8jqrwr8ncj82kq52yrlfn6sgsgws2-awscli2-2.36.31",
+              "default": true
+            },
+            {
+              "name": "dist",
+              "path": "/nix/store/jdi63qp06p9d4r08qb4a2wd7bk6qy4ix-awscli2-2.36.31-dist"
+            }
+          ],
+          "store_path": "/nix/store/1rv8jqrwr8ncj82kq52yrlfn6sgsgws2-awscli2-2.36.31"
+        },
+        "x86_64-linux": {
+          "outputs": [
+            {
+              "name": "out",
+              "path": "/nix/store/kr3c4aa0vjwzav5dx79b0g0rfv85kyxy-awscli2-2.36.31",
+              "default": true
+            },
+            {
+              "name": "dist",
+              "path": "/nix/store/lfz2h9y3clj56s7ja3iph2bgs7ras7jk-awscli2-2.36.31-dist"
+            }
+          ],
+          "store_path": "/nix/store/kr3c4aa0vjwzav5dx79b0g0rfv85kyxy-awscli2-2.36.31"
+        }
+      }
+    },
     "barman@latest": {
       "last_modified": "2026-12-15T06:00:05Z",
       "resolved": "github:NixOS/nixpkgs/082643466abda56ec087bdb1279e1e1777d9c5ca#barman",
@@ -692,6 +742,59 @@
             }
           ],
           "store_path": "/nix/store/cv331vmk0rqgk1xyipkzjaw01k2h5baf-python3-3.15.2"
+        }
+      }
+    },
+    "rclone@1.75.1": {
+      "last_modified": "2026-10-10T12:58:50Z",
+      "resolved": "github:NixOS/nixpkgs/ca1659429c950a11a565b5764e37a1b704e17ec8#rclone",
+      "source": "devbox-search",
+      "version": "1.75.1",
+      "systems": {
+        "aarch64-darwin": {
+          "outputs": [
+            {
+              "name": "out",
+              "path": "/nix/store/h842zgbmsnv71zj6by1wcsmg48pdw80z-rclone-1.75.1",
+              "default": true
+            },
+            {
+              "name": "man",
+              "path": "/nix/store/jv1nj5sp5nm1pyr4zrg8qzadw1zgl884-rclone-1.75.1-man",
+              "default": true
+            }
+          ],
+          "store_path": "/nix/store/h842zgbmsnv71zj6by1wcsmg48pdw80z-rclone-1.75.1"
+        },
+        "aarch64-linux": {
+          "outputs": [
+            {
+              "name": "out",
+              "path": "/nix/store/90ll9zapkwwafar0ra6app8s298cdi40-rclone-1.75.1",
+              "default": true
+            },
+            {
+              "name": "man",
+              "path": "/nix/store/a5dpmz3i5g0mlcmk6pb33ck8nxaip7a6-rclone-1.75.1-man",
+              "default": true
+            }
+          ],
+          "store_path": "/nix/store/90ll9zapkwwafar0ra6app8s298cdi40-rclone-1.75.1"
+        },
+        "x86_64-linux": {
+          "outputs": [
+            {
+              "name": "out",
+              "path": "/nix/store/ial4m522pkqk8c89ba53wqwwclkza1d9-rclone-1.75.1",
+              "default": true
+            },
+            {
+              "name": "man",
+              "path": "/nix/store/45h0mxdca2hizs689z2yw50i33hjvd72-rclone-1.75.1-man",
+              "default": true
+            }
+          ],
+          "store_path": "/nix/store/ial4m522pkqk8c89ba53wqwwclkza1d9-rclone-1.75.1"
         }
       }
     },
