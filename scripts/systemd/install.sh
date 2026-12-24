@@ -28,7 +28,7 @@ cp "$SCRIPT_DIR/music-sync.timer" "$SYSTEMD_DIR/"
 echo "  Creating log file..."
 touch /var/log/music-sync.log
 chown jconlon:jconlon /var/log/music-sync.log
-chmod 644 /var/log/music-sync.log
+chmod 640 /var/log/music-sync.log
 
 # Reload systemd
 echo "  Reloading systemd daemon..."
@@ -45,7 +45,7 @@ systemctl start music-sync.timer
 echo ""
 echo "✅ Installation complete!"
 echo ""
-echo "The music sync service will run daily at 2:00 AM."
+echo "The music sync service will run nightly at 00:00 (ops media sync music)."
 echo ""
 echo "Useful commands:"
 echo "  Check timer status:     systemctl status music-sync.timer"

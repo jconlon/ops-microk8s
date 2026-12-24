@@ -313,9 +313,10 @@ ops-microk8s/
 │   ├── kafka.nu                  # `ops kafka` — Apicurio schema queries
 │   ├── lint.nu                   # `ops lint` — YAML duplicate keys, gitleaks secret scan
 │   ├── loki.nu                   # `ops loki` — syslog/journal/iDRAC queries
+│   ├── media.nu                  # `ops media` — rclone mirror of ~/Music, ~/Pictures to Ceph (#196)
 │   ├── decode_atom_entries.py    # Avro decoder used by `ops freshrss update-review`
-│   ├── sync-music-to-ceph.sh     # Sync ~/Music to Ceph RGW
-│   ├── sync-pictures-to-ceph.sh  # Sync ~/Pictures to Ceph RGW
+│   ├── sync-music-to-ceph.sh     # Rollback only (old mc sync; superseded by media.nu)
+│   ├── sync-pictures-to-ceph.sh  # Rollback only (old mc sync; superseded by media.nu)
 │   ├── hooks/                    # Git hooks: pre-commit (gitleaks, opt-in via `just install-hooks`) + README
 │   ├── systemd/                  # Systemd units for sync jobs + alertmanager-notify
 │   └── restic/                   # Restic backup scripts and systemd units

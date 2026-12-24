@@ -17,6 +17,7 @@ sudo cp "$SCRIPT_DIR/pictures-sync.timer" /etc/systemd/system/
 echo "Creating log file..."
 sudo touch /var/log/pictures-sync.log
 sudo chown jconlon:jconlon /var/log/pictures-sync.log
+sudo chmod 640 /var/log/pictures-sync.log
 
 echo "Reloading systemd daemon..."
 sudo systemctl daemon-reload

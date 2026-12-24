@@ -17,11 +17,12 @@ scripts/
 ├── kafka.nu                     # Schema registry queries via Apicurio ccompat API (nushell)
 ├── lint.nu                      # Repo lint: duplicate YAML keys (`just lint-yaml`, #162), gitleaks secret scan + pre-commit hook (`just lint-secrets`, `just install-hooks`, #163) (nushell)
 ├── loki.nu                      # Loki syslog/journal queries (nushell)
+├── media.nu                     # rclone mirror of ~/Music, ~/Pictures/pictures to Ceph (sync, not backup; #196) (nushell)
 ├── decode_atom_entries.py       # Avro decoder for the Ceph atom-entries bucket, used by freshrss.nu update-review
 ├── test_decode_atom_entries.py  # pytest unit tests for decode_atom_entries.py
 ├── requirements.txt             # Python deps for decode_atom_entries.py (fastavro, pytest)
-├── sync-music-to-ceph.sh        # Sync ~/Music to Ceph RGW
-├── sync-pictures-to-ceph.sh     # Sync ~/Pictures to Ceph RGW
+├── sync-music-to-ceph.sh        # Old mc-based music sync, kept for rollback until rclone has run two good nights (#196)
+├── sync-pictures-to-ceph.sh     # Old mc-based pictures sync, kept for rollback (#196)
 ├── hooks/                       # Git hooks
 │   ├── README.md                # pre-commit (gitleaks) and post-push (CI webhook) docs
 │   └── pre-commit               # gitleaks scan of staged changes (#163); installed via `just install-hooks`
@@ -31,9 +32,9 @@ scripts/
 │   ├── install-pictures-sync.sh # Install pictures sync service
 │   ├── install-alertmanager-notify.sh  # Install alertmanager-notify (systemd --user)
 │   ├── music-sync.service
-│   ├── music-sync.timer         # Daily at 2:00 AM
+│   ├── music-sync.timer         # Nightly at 00:00 (ops media sync music)
 │   ├── pictures-sync.service
-│   ├── pictures-sync.timer      # Daily at 3:00 AM
+│   ├── pictures-sync.timer      # Nightly at 00:30 (ops media sync pictures)
 │   ├── alertmanager-notify.service
 │   └── alertmanager-notify.timer       # Every 5 minutes (systemd --user)
 └── restic/                      # Restic backup scripts and systemd units
@@ -175,6 +176,27 @@ ops backup status              # just backup-status
 ops backup status --latest 10
 ops backup restic snapshots    # just restic snapshots
 ```
+
+---
+
+### media.nu
+
+rclone mirror of the local media folders into their Ceph RGW buckets (#196). **A sync, not a backup**: a local delete or damage reaches the bucket on the next run. `~/Music` and `~/Pictures` have **no restic backup today** (excluded in dotfiles `restic/restic/restic-excludes.txt`); a real backup is planned in #208. Bucket versioning (30-day noncurrent versions) is only an undo window for a bad sync.
+
+| Command | Description |
+|---|---|
+| `ops media sync <music\|pictures> [--dry-run] [--max-delete N] [--max-transfer SIZE]` | `~/Music` → `music-library`, `~/Pictures/pictures` → `pictures`. Pass 1 `rclone sync --size-only` (new, resized, deleted files; guard `--max-delete` 120 / 250 and `--max-delete-size 5G`), pass 2 `rclone copy --update --use-server-modtime --no-update-modtime` (same-size edits). Both passes stop at `--max-transfer` (default 20G per pass; raise it by hand for an intended bulk change). Hidden files and folders skipped. Refuses a missing, non-directory or empty source. One run per target at a time (flock on `~/.cache/ops-media-<target>.lock`). Exit codes: rclone's own (7 = delete guard hit, 8 = transfer guard hit, both reported), 1 if no exit code was recorded (teller failed or the run was interrupted), 75 if another run holds the lock (a failure on purpose: the night was skipped). Run nightly by the `music-sync` / `pictures-sync` units |
+| `ops media check [<music\|pictures>]` | Read-only: `rclone check --size-only` both ways (same excludes) plus the last result of the sync timers/services. Warns on local files with an mtime in the future (pass 2 would upload them every night). The table tells differences (rclone exit 1) from errors (other codes, or no exit code recorded); exits 1 on either |
+
+```bash
+ops media sync music --dry-run     # just media-sync music --dry-run
+ops media check                    # just media-check
+```
+
+- **Credentials:** the remote `ceph` exists only as environment variables (`rclone --config ""`, no rclone.conf). Non-secret fields are set in the script; the keys come from `/home/jconlon/dotfiles/rclone/.teller-rclone-ceph.yml` (GSM `access-key-ceph-lab` / `secret-key-ceph-lab`, the shared RGW user `postgresql-backup-user`) via `teller run`. teller passes the child only `HOME`/`PATH`/`USER` (and `PWD`/`SHLVL`) plus the secrets, so the non-secret fields go through `env` inside `teller run`. teller 1.5.6 also turns every non-zero child exit into 1, so rclone runs in a small `sh -c` wrapper that writes rclone's real exit code to a temp file (no code there = teller failed or the run was interrupted). `ops freshrss update-review` uses the same remote and wrapper.
+- **Overwrites and quota:** objects that a pass overwrites (or deletes) become noncurrent versions, kept 30 days, and count against the shared 500 GiB RGW quota that restic and PostgreSQL backups also use. That is why both passes have `--max-transfer`. A `--dry-run` does not test that guard: it shows what would be uploaded, so check the sizes in its output yourself.
+- **Testing without Ceph:** set both `OPS_MEDIA_TEST_SRC=<dir>` and `OPS_MEDIA_TEST_DEST=<local dir under /tmp or $TMPDIR>` (checked after `realpath -m`, so a symlink in the path cannot lead out of /tmp): `ops media sync music` then runs rclone directly, without teller, and never touches Ceph. `OPS_MEDIA_TEST_SRC` without `OPS_MEDIA_TEST_DEST`, or a test destination outside /tmp / `$TMPDIR`, is refused (so a leftover test source can never be synced into a bucket); the old names `OPS_MEDIA_SRC` / `OPS_MEDIA_DEST` are refused too. In test mode only, `OPS_MEDIA_TEST_TELLER_CONFIG=<teller file>` (e.g. one with `providers: {}`) runs rclone through teller, to test the exit-code wrapper.
+- For bucket policy, lifecycle and versioning admin (which rclone lacks) `aws` (awscli2) is in devbox.
 
 ---
 
@@ -338,7 +360,7 @@ Unlike the other generators, this command never touches Postgres. freshrss-strea
 ops freshrss update-review
 ```
 
-**Prerequisites:** `kubectl` context must be pointing at the MicroK8s cluster (reads `kafka-connect-secret` in `kafka-system` — the same S3 credentials the `atom-entries-s3-sink` Kafka Connect connector uses); `mc` on `PATH` (provided by the global devbox environment, same as the Ceph sync scripts below); `uv` on `PATH` (the decoder runs with `uv run --script`, which installs fastavro from the script's inline metadata into uv's cache, independent of the active venv; `uv pip install -r scripts/requirements.txt` is still needed for `just test-freshrss-scripts`); `/home/jconlon/git/news/docs/` must exist.
+**Prerequisites:** the dotfiles teller file `/home/jconlon/dotfiles/rclone/.teller-rclone-ceph.yml` (GSM `access-key-ceph-lab` / `secret-key-ceph-lab`, the same key the `atom-entries-s3-sink` connector uses; until that file exists this command fails) and a valid gcloud login for teller to read GSM; `rclone` from this repo's devbox (see media.nu above; `kubectl` and `mc` are no longer used). `--bucket` accepts only `atom-entries`, and the temp download folder is removed even when a step fails; `uv` on `PATH` (the decoder runs with `uv run --script`, which installs fastavro from the script's inline metadata into uv's cache, independent of the active venv; `uv pip install -r scripts/requirements.txt` is still needed for `just test-freshrss-scripts`); `/home/jconlon/git/news/docs/` must exist.
 
 #### freshrss update-feed
 
@@ -374,23 +396,23 @@ just test-freshrss-scripts
 
 ### sync-music-to-ceph.sh
 
-Syncs `~/Music` to the `ceph-rgw/music-library` Ceph RGW bucket using `mc mirror`. Excludes hidden files. Logs to `/var/log/music-sync.log`.
+**Superseded by `ops media sync music` (#196); kept only for rollback until the rclone units have run two good nights.** Syncs `~/Music` to the `ceph-rgw/music-library` Ceph RGW bucket using `mc mirror`. Excludes hidden files. Logs to `/var/log/music-sync.log`.
 
 ```bash
 ./scripts/sync-music-to-ceph.sh
 ```
 
-Typically run via the `music-sync` systemd timer (daily at 2:00 AM). See [systemd/README.md](systemd/README.md) for installation and management.
+The `music-sync` systemd unit now runs `ops media sync music` instead. See [systemd/README.md](systemd/README.md) for installation and management.
 
 ### sync-pictures-to-ceph.sh
 
-Syncs `~/Pictures/pictures` to the `ceph-rgw/pictures` Ceph RGW bucket using `mc mirror`. Excludes hidden files. Logs to `/var/log/pictures-sync.log`.
+**Superseded by `ops media sync pictures` (#196); kept only for rollback.** Syncs `~/Pictures/pictures` to the `ceph-rgw/pictures` Ceph RGW bucket using `mc mirror`. Excludes hidden files. Logs to `/var/log/pictures-sync.log`.
 
 ```bash
 ./scripts/sync-pictures-to-ceph.sh
 ```
 
-Typically run via the `pictures-sync` systemd timer (daily at 3:00 AM). See [systemd/README.md](systemd/README.md) for installation and management.
+The `pictures-sync` systemd unit now runs `ops media sync pictures` instead. See [systemd/README.md](systemd/README.md) for installation and management.
 
 ---
 

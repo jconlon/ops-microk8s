@@ -185,7 +185,7 @@
       <td><span class="badge badge-green">mc mirror</span></td>
       <td><code>~/Music</code> and <code>~/Pictures/pictures</code></td>
       <td><code>music-library</code> · <code>pictures</code></td>
-      <td>Permanent (mirror)</td>
+      <td>Mirror: local deletes reach the bucket; overwritten/deleted objects kept 30 days (versioning). Not a backup</td>
       <td>Systemd timer on mullet, nightly</td>
     </tr>
   </tbody>
@@ -206,9 +206,12 @@ Credentials are injected at runtime via Teller from Google Secret Manager — no
 <h3>What is backed up</h3>
 <ul>
   <li>All of <code>/home/jconlon</code> — dotfiles, git repos, documents, config</li>
-  <li><strong>Excluded:</strong> <code>~/Music</code> (covered by mc mirror), <code>~/Downloads</code>,
-      caches (<code>.cache</code>, <code>node_modules</code>, <code>.venv</code>, build artifacts),
-      and <code>~/Pictures/pictures</code> (covered by mc mirror)</li>
+  <li><strong>Excluded:</strong> <code>~/Music</code>, <code>~/Pictures</code>, <code>~/Downloads</code>,
+      caches (<code>.cache</code>, <code>node_modules</code>, <code>.venv</code>, build artifacts)</li>
+  <li><strong>No backup of <code>~/Music</code> or <code>~/Pictures</code>:</strong> they are excluded from restic
+      and only mirrored to the <code>music-library</code> and <code>pictures</code> buckets (see <a href="#media">Media Sync</a>).
+      The buckets' 30-day versions are the only safety net, and <code>~/Pictures/misc</code> is not mirrored at all,
+      so it has no off-box copy. A real backup is planned in <a href="https://github.com/jconlon/ops-microk8s/issues/208">#208</a>.</li>
 </ul>
 
 <h3>Retention policy</h3>
@@ -331,7 +334,7 @@ kubectl cnpg status production-postgresql -n postgresql-system | grep -A5 "WAL"<
 <h2 id="media">Media Sync — Music &amp; Pictures</h2>
 
 <p>Two nightly <code>mc mirror</code> jobs keep the media libraries in sync with Ceph RGW.
-These are mirrors, not versioned backups — deleted local files will eventually be deleted from the bucket too.</p>
+These are mirrors, not backups — deleted local files are deleted from the bucket too. The buckets are versioned, so overwritten and deleted objects are kept for 30 days. There is no restic backup of these folders today (planned in <a href="https://github.com/jconlon/ops-microk8s/issues/208">#208</a>).</p>
 
 <div class="grid-2">
   <div class="card">
@@ -357,11 +360,11 @@ These are mirrors, not versioned backups — deleted local files will eventually
 </div>
 
 <div class="callout callout-warn">
-  <strong>Mirror semantics:</strong> <code>mc mirror</code> is one-way and non-versioned.
-  If a file is deleted locally it will be deleted from the bucket on the next sync.
-  For versioned protection of the music library, use Restic (which backs up <code>/home/jconlon</code>
-  but excludes <code>~/Music</code>). Consider enabling Ceph RGW object versioning on these buckets
-  if accidental deletion is a concern.
+  <strong>Mirror semantics:</strong> the sync is one-way. If a file is deleted locally it is deleted
+  from the bucket on the next sync. Versioning is on for both buckets: overwritten and deleted objects
+  stay as noncurrent versions for 30 days, which is only an undo window for a bad sync.
+  restic excludes <code>~/Music</code> and <code>~/Pictures</code>, so a loss noticed after 30 days cannot be
+  recovered; <code>~/Pictures/misc</code> has no off-box copy at all. A real backup is planned in <a href="https://github.com/jconlon/ops-microk8s/issues/208">#208</a>.
 </div>
 
 <h3>Status and management</h3>

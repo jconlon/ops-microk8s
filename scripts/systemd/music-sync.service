@@ -1,5 +1,5 @@
 [Unit]
-Description=Sync music library to Ceph Object Storage
+Description=Sync (mirror, not a backup) the music library to Ceph Object Storage
 After=network-online.target
 Wants=network-online.target
 
@@ -8,7 +8,17 @@ Type=oneshot
 User=jconlon
 Group=jconlon
 WorkingDirectory=/home/jconlon/git/ops-microk8s
-ExecStart=/home/jconlon/git/ops-microk8s/scripts/sync-music-to-ceph.sh
+
+# rclone mirror of the local folder into its Ceph bucket (#196): scripts/media.nu.
+# This is a sync, not a backup. ~/Music and ~/Pictures have no restic backup
+# today (excluded in dotfiles restic-excludes.txt); the bucket's 30-day versions
+# are only an undo window for a bad sync. A real backup is planned in #208.
+# Keys come from GSM through the dotfiles teller file, using jconlon's gcloud
+# login, as in restic-backup.service.
+# Exit 75 = skipped, another run held the lock. It stays a failure on purpose
+# (no SuccessExitStatus=75), so a skipped night is visible.
+ExecStart=/usr/local/bin/devbox run --config /home/jconlon/git/ops-microk8s/devbox.json -- ./ops media sync music
+
 StandardOutput=append:/var/log/music-sync.log
 StandardError=append:/var/log/music-sync.log
 

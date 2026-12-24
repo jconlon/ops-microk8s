@@ -1,15 +1,15 @@
 [Unit]
-Description=Daily pictures library sync to Ceph
-Requires=pictures-sync.service
+Description=Nightly pictures library sync to Ceph
 
 [Timer]
-# Run daily at 3:00 AM
-OnCalendar=daily
-OnCalendar=03:00
+# Once a night at 00:30 (music 00:00, pictures 00:30), both before restic-backup
+# at 03:00. The stagger does not rule out overlap: after a missed night
+# Persistent=true starts both at the next boot, and a run can last past 00:30.
+# pictures-sync.service is ordered After=music-sync.service, and each run holds
+# a per-bucket flock (scripts/media.nu), so the same bucket never runs twice at
+# once. No OnBootSec, so a reboot alone does not start a sync.
+OnCalendar=*-*-* 00:30:00
 Persistent=true
-
-# Run 10 minutes after boot if missed
-OnBootSec=10min
 
 [Install]
 WantedBy=timers.target

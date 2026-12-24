@@ -240,6 +240,16 @@ backup-status:
 restic *args:
     ops backup restic {{args}}
 
+# ── Media sync (rclone mirror to Ceph, not a backup) ─────────────────────────
+
+# Mirror ~/Music or ~/Pictures/pictures into its Ceph bucket, e.g. just media-sync music --dry-run
+media-sync target *flags:
+    ops media sync {{target}} {{flags}}
+
+# Read-only: compare local media folders with their buckets + show the sync timers, e.g. just media-check pictures
+media-check *target:
+    ops media check {{target}}
+
 # ── GitHub ───────────────────────────────────────────────────────────────────
 
 # List open GitHub issues

@@ -6,6 +6,8 @@ source scripts/argocd.nu
 source scripts/backup.nu
 source scripts/ci.nu
 source scripts/cluster.nu
+# media.nu before freshrss.nu: freshrss.nu uses its rclone/teller constants
+source scripts/media.nu
 source scripts/freshrss.nu
 source scripts/github.nu
 source scripts/kafka.nu

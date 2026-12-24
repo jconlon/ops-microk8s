@@ -321,21 +321,34 @@ def "main freshrss update-review" [
     --bucket: string = "atom-entries"
     --review-file: string = "/home/jconlon/git/news/docs/review.md"
 ] {
-    # Read-only reuse of the atom-entries-s3-sink connector's own S3
-    # credentials (kafka-connect-secret, kafka-system) — scoped to this
-    # bucket via the CephObjectStoreUser Rook created for it (see
-    # docs/object-storage-design.html).
-    let access_key = (^kubectl get secret kafka-connect-secret -n kafka-system -o $"jsonpath={.data.AWS_ACCESS_KEY_ID}" | ^base64 -d | str trim)
-    let secret_key = (^kubectl get secret kafka-connect-secret -n kafka-system -o $"jsonpath={.data.AWS_SECRET_ACCESS_KEY}" | ^base64 -d | str trim)
-
-    let tmp_dir = (mktemp -d)
-    with-env { MC_HOST_atomentries: $"https://($access_key):($secret_key)@s3.verticon.com" } {
-        ^mc mirror --quiet $"atomentries/($bucket)/" $tmp_dir o> /dev/null
+    # Read-only download with rclone (#196). Credentials: the dotfiles teller
+    # file RCLONE_TELLER (scripts/media.nu) maps GSM access-key-ceph-lab /
+    # secret-key-ceph-lab, the shared RGW user postgresql-backup-user (the
+    # same key the atom-entries-s3-sink connector uses via
+    # kafka-connect-secret). It is not scoped to this bucket: it also owns
+    # music-library, pictures, restic-backups and postgresql-backups, so
+    # --bucket is limited to an allowlist. media-rclone-teller (media.nu)
+    # returns rclone's real exit code (-1 if teller itself failed).
+    let allowed = ["atom-entries"]
+    if $bucket not-in $allowed {
+        error make { msg: $"--bucket ($bucket) is not allowed: use one of ($allowed | str join ', ')" }
     }
-    # uv run --script reads the decoder's inline metadata (fastavro), so it
-    # works whichever venv the caller's shell has active (e.g. the news repo's).
-    let records = (^uv run --quiet --script scripts/decode_atom_entries.py $tmp_dir | from json)
-    rm -r $tmp_dir
+    let tmp_dir = (mktemp -d)
+    # try/catch as a finally: the temp dir is removed on every path
+    let result = (try {
+        let rc = (media-rclone-teller $RCLONE_TELLER ["copy" "--fast-list" $"ceph:($bucket)" $tmp_dir])
+        if $rc != 0 {
+            error make { msg: (if $rc == -1 { "no exit code recorded (teller failed or the run was interrupted; see above)" } else { $"rclone copy of ceph:($bucket) failed with exit ($rc)" }) }
+        }
+        # uv run --script reads the decoder's inline metadata (fastavro), so it
+        # works whichever venv the caller's shell has active (e.g. the news repo's).
+        { records: (^uv run --quiet --script scripts/decode_atom_entries.py $tmp_dir | from json) }
+    } catch { |err| { error: $err.msg } })
+    rm -rf $tmp_dir
+    if ($result.error? != null) {
+        error make { msg: $result.error }
+    }
+    let records = $result.records
 
     if ($records | is-empty) {
         error make { msg: "No records found in the atom-entries bucket — aborting to protect the review file." }
