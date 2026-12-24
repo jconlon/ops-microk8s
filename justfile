@@ -246,6 +246,11 @@ restic *args:
 issues:
     gh issue list --repo jconlon/ops-microk8s
 
+# List issues across all cluster-related GitHub repos (--repo, --label, --search, --state, --limit, --json)
+[positional-arguments]
+issues-all *flags:
+    @ops github issues-all "$@"
+
 # Show details of a GitHub issue by number
 issue issue:
     ops github issue {{issue}}

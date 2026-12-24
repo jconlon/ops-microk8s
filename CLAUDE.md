@@ -309,7 +309,7 @@ ops-microk8s/
 │   ├── ci.nu                     # `ops ci` — CI e2e check, Argo Events status
 │   ├── cluster.nu                # `ops cluster` — node status/uptime, unhealthy pods
 │   ├── freshrss.nu               # `ops freshrss` — FreshRSS DB access + link publishing
-│   ├── github.nu                 # `ops github` — view issues in this repo
+│   ├── github.nu                 # `ops github` — view an issue in this repo; `issues-all`: cross-repo GitHub issue list
 │   ├── kafka.nu                  # `ops kafka` — Apicurio schema queries
 │   ├── lint.nu                   # `ops lint` — YAML duplicate keys, gitleaks secret scan
 │   ├── loki.nu                   # `ops loki` — syslog/journal/iDRAC queries

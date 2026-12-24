@@ -13,7 +13,7 @@ scripts/
 ├── ci.nu                        # CI pipeline end-to-end check + Argo Events status (nushell)
 ├── cluster.nu                   # Cluster health/status commands (nushell)
 ├── freshrss.nu                  # FreshRSS database access (nushell)
-├── github.nu                    # GitHub issue viewer for this repo (nushell)
+├── github.nu                    # GitHub issue viewer for this repo + issue list across related repos (nushell)
 ├── kafka.nu                     # Schema registry queries via Apicurio ccompat API (nushell)
 ├── lint.nu                      # Repo lint: duplicate YAML keys (`just lint-yaml`, #162), gitleaks secret scan + pre-commit hook (`just lint-secrets`, `just install-hooks`, #163) (nushell)
 ├── loki.nu                      # Loki syslog/journal queries (nushell)
@@ -183,9 +183,14 @@ ops backup restic snapshots    # just restic snapshots
 | Command | Description |
 |---|---|
 | `ops github issue <number>` | Render an issue from `jconlon/ops-microk8s` as Markdown: state, title, URL, labels, body, then comments |
+| `ops github issues-all [flags]` (`just issues-all [flags]`) | One table of issues across the cluster-related GitHub repos (`GH_ALL_REPOS` in `github.nu`), newest update first. Flags: `--repo <name>` (short or full), `--label`, `--search`, `--state open\|closed\|all` (default open), `--limit <n>` per repo (default 50, max 500; keeps the most recently updated unless `--search` has its own `sort:`; a NOTE on stderr says when a repo hit the limit), `--json`. `--state all` adds a `state` column. A repo that fails gives a WARN on stderr and is skipped; the command fails only if all of them fail. The output mixes in titles from private repos, so do not paste it into public issues, PRs or `docs/` |
 
 ```bash
 ops github issue 139           # just issue 139
+ops github issues-all          # just issues-all
+just issues-all --repo freshrss --state all --limit 10
+just issues-all --search "in:title kafka"
+ops github issues-all --json | from json    # nushell
 ```
 
 ---
