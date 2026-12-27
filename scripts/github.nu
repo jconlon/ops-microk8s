@@ -16,7 +16,6 @@ const GH_ALL_REPOS = [
     "jconlon/project-templates"
     "jconlon/freshrss-enricher-article"
     "jconlon/freshrss-producer"
-    "jconlon/freshrss-pipeline"
     "jconlon/mcp-testing"
     "jconlon/jellyfin"
 ]
