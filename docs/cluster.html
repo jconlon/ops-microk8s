@@ -36,7 +36,7 @@
        padding-bottom: 0.4rem; border-bottom: 1px solid var(--border); }
   h3 { font-size: 1rem; font-weight: 600; color: var(--text); margin: 1.25rem 0 0.5rem; }
   p  { margin-bottom: 0.75rem; }
-  ul { padding-left: 1.4rem; margin-bottom: 0.75rem; }
+  ul, ol { padding-left: 1.4rem; margin-bottom: 0.75rem; }
   li { margin-bottom: 0.3rem; }
   a  { color: var(--accent); text-decoration: none; }
   a:hover { text-decoration: underline; }
@@ -183,6 +183,7 @@
     <li><a href="#networking">Networking</a></li>
     <li><a href="#storage">Storage</a></li>
     <li><a href="#services">Platform services</a></li>
+    <li><a href="#freshrss-pipeline">FreshRSS review pipeline</a></li>
     <li><a href="#ci">CI/CD</a></li>
     <li><a href="#monitoring">Monitoring &amp; logging</a></li>
     <li><a href="#access">Service endpoints</a></li>
@@ -436,6 +437,24 @@ kubectl exec -n rook-ceph deploy/rook-ceph-tools -- ceph df  # pool usage</pre>
     </tr>
   </tbody>
 </table>
+
+<!-- ── FreshRSS pipeline ──────────────────────────────────────────── -->
+<h2 id="freshrss-pipeline">FreshRSS Review Pipeline</h2>
+
+<p>Articles tagged <code>review</code> in FreshRSS get a summary from the cluster's own language model and are
+published on the "To Review" page of <a href="https://verticon.com/news/">verticon.com/news</a>. These parts run on
+this platform, in this order:</p>
+
+<ol>
+  <li><code>freshrss-jdbc-source</code> (Kafka Connect, <code>kafka-system</code>) reads the tagged entries from PostgreSQL into Kafka.</li>
+  <li><code>freshrss-streams</code> (Deployment <code>streams</code>, namespace <code>freshrss</code>) fetches each article and has <a href="vllm.html#consumers">vLLM</a> summarize it (YouTube links are skipped).</li>
+  <li><code>atom-entries-s3-sink</code> (Kafka Connect, <code>kafka-system</code>) writes the results to the Ceph bucket <a href="object-storage-design.html"><code>atom-entries</code></a>.</li>
+  <li><code>ops freshrss update-review</code> writes the bucket's entries to the news page source. <strong>This step is run by hand</strong>, and so is publishing the site.</li>
+</ol>
+
+<p>Only entries tagged <code>review</code> go through vLLM. Check the connectors with <code>just test-suite kafka-connect</code>.
+The full description is in the README of the <a href="https://github.com/jconlon/freshrss#readme">freshrss</a> repo
+(private), which also holds the manifests for the connectors and the Deployment.</p>
 
 <!-- ── CI/CD ──────────────────────────────────────────────────────── -->
 <h2 id="ci">CI/CD Pipeline</h2>

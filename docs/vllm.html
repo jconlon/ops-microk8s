@@ -377,12 +377,14 @@ the in-cluster router Service <code>http://vllm-router-service.vllm.svc.cluster.
 <code>192.168.0.218</code>), sending the key from Secret <code>freshrss/vllm-api-key</code>
 (<a href="https://github.com/jconlon/ops-microk8s/issues/168">#168</a>),
 with model <code>Qwen/Qwen2.5-7B-Instruct-AWQ</code> to summarise
-extracted article text (Boilerpipe-extracted, per-entry) into the pipeline's <code>summary</code> /
+article text (extracted with Readability4J, one call per article) into the pipeline's <code>summary</code> /
 <code>vi_summary_bullets</code> output fields. Bounded to <code>THREAD_POOL_SIZE=2</code> concurrent
-in-flight requests via a bounded <code>ExecutorService</code>, with a 120s per-call timeout (failures
-recorded as <code>vi_summary_status=failed</code>, never fed back as stream errors). Full detail,
-including the consumer's config table and failure/observability semantics: freshrss's
-<a href="https://github.com/jconlon/freshrss/blob/master/docs/architecture.html#vllm-integration">architecture.html#vllm-integration</a>.</p>
+in-flight requests via a bounded <code>ExecutorService</code>. <code>VLLM_TIMEOUT_SECONDS</code> (120)
+limits only the connection, not the response. A failed summary is recorded as <code>vi_summary_status=failed</code>, does not stop the
+stream, and is not retried. Where this fits on the platform:
+<a href="cluster.html#freshrss-pipeline">FreshRSS Review Pipeline</a>. Full detail: the
+<a href="https://github.com/jconlon/freshrss#the-vllm-step">README of the freshrss repo</a> (private, like
+freshrss-streams).</p>
 <p><a href="https://github.com/kagent-dev/kagent">kagent</a>, a Kubernetes-native AI agent framework, was
 deployed (issue #111) with a real <code>ModelConfig</code> pointed at this vLLM instance's internal
 endpoint — <code>--enable-auto-tool-choice</code> and the Hermes tool-call parser are configured on vLLM

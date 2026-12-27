@@ -204,6 +204,33 @@
   </tbody>
 </table>
 
+<h3 id="rebuild-standby">Troubleshooting: a standby that cannot rejoin</h3>
+<p>If a standby keeps crashing with <code>requested timeline … is not a child of this server's history</code> or
+<code>could not locate a valid checkpoint record</code>, its data has diverged from the primary or is damaged.
+Restarting cannot fix it; the instance must be rebuilt.</p>
+<p><strong>Check first.</strong> Stop if the failed instance is the primary, or if the other standby is not streaming.</p>
+<pre>kubectl cnpg status production-postgresql -n postgresql-system   # which instance is primary; other standby streaming
+kubectl get backup -n postgresql-system | tail -3                # newest last: it must be "completed"
+kubectl get pv | grep production-postgresql                      # reclaim policy is Retain: the old volume is kept</pre>
+<p>In the volume list, look at the <code>Bound</code> row of the failed instance. Older volumes with the same claim
+name are listed too, as <code>Released</code>.</p>
+<p><strong>Rebuild.</strong> Replace <code>&lt;n&gt;</code> with the number of the failed instance. A wrong number destroys a healthy copy.</p>
+<pre>kubectl delete pvc/production-postgresql-&lt;n&gt; pod/production-postgresql-&lt;n&gt; -n postgresql-system</pre>
+<p>The operator then creates a new instance, with a new number, and copies the data from the primary.</p>
+<p>The old volume stays as <code>Released</code>, a fallback for a few days. Cleaning up later means removing both
+the PV and its Ceph image.</p>
+<p><strong>Check after.</strong> The status shows 3 ready instances with both standbys streaming, and the slot
+<code>_cnpg_production_postgresql_&lt;n&gt;</code> is gone. A slot left behind makes WAL pile up on the primary.</p>
+<pre>kubectl cnpg status production-postgresql -n postgresql-system
+kubectl exec -n postgresql-system &lt;primary-pod&gt; -c postgres -- \
+  psql -X -U postgres -c "select slot_name, active, wal_status from pg_replication_slots"
+just test-suite postgresql</pre>
+<div class="callout">
+  <strong>Do not rely on <code>kubectl cnpg destroy</code> here.</strong> On 2026-12-27 (plugin 1.28.1, operator 1.26.0)
+  it reported success but left the PVC, and the operator attached the same damaged volume again. The
+  <code>kubectl delete</code> command above worked.
+</div>
+
 <!-- ── freshrss ───────────────────────────────────────────────────── -->
 <h2>Databases</h2>
 
@@ -235,8 +262,8 @@
       </div>
     </div>
     <p style="font-size:0.84rem; color:var(--muted); margin-top:0.6rem;">
-      <code>producer_watermark</code> tracks Kafka producer offsets for the FreshRSS enrichment pipeline (issue
-      <a href="https://github.com/jconlon/ops-microk8s/issues/56">#56</a>).
+      <code>producer_watermark</code> belonged to the retired <code>freshrss-producer</code> (issue
+      <a href="https://github.com/jconlon/ops-microk8s/issues/56">#56</a>). The table still exists, but nothing uses it.
       The <code>entry</code> table is the core article store — see
       <a href="#freshrss-entry-schema">entry schema</a> below for column details.
     </p>

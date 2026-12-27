@@ -496,7 +496,10 @@ devbox run -- teller run \
 
 <h3>PostgreSQL point-in-time recovery (PITR)</h3>
 <p>CNPG supports recovering to a specific timestamp within the 30-day retention window.
-Create a new cluster pointing at the backup and specify the recovery target:</p>
+Create a new cluster pointing at the backup and specify the recovery target. The external cluster's name is also
+the folder that CNPG reads under <code>destinationPath</code>, so it must stay <code>production-postgresql</code>.
+<code>targetTime</code> must be before the last archived transaction, or the recovery fails. To restore to the latest
+point, leave out <code>recoveryTarget</code>:</p>
 <pre># Create a recovery cluster from the backup (edit YAML with desired targetTime)
 kubectl apply -f - &lt;&lt;EOF
 apiVersion: postgresql.cnpg.io/v1
@@ -506,11 +509,15 @@ metadata:
   namespace: postgresql-system
 spec:
   instances: 1
+  imageName: ghcr.io/cloudnative-pg/postgresql:17.5  # same major version as the live cluster
+  storage:
+    size: 120Gi
+    storageClass: rook-ceph-block
   bootstrap:
     recovery:
       source: production-postgresql
       recoveryTarget:
-        targetTime: "2026-05-10 12:00:00"  # adjust as needed
+        targetTime: "2026-12-20T12:00:00Z"  # adjust: within the retention window, with a time zone
   externalClusters:
     - name: production-postgresql
       barmanObjectStore:
@@ -526,8 +533,15 @@ spec:
 EOF</pre>
 
 <div class="callout callout-warn">
-  <strong>PITR is a new cluster, not an in-place restore.</strong> The recovered cluster comes up
-  in read-only mode until you promote it. Validate data before switching application connections.
+  <strong>PITR is a new cluster, not an in-place restore.</strong> It accepts no writes while it replays WAL;
+  the operator then promotes it. Validate data before switching application connections.
+</div>
+
+<div class="callout callout-warn">
+  <strong>Keep its backups apart.</strong> The example has no <code>backup</code> section, so the new cluster only
+  reads from the bucket. If you add one, give its <code>barmanObjectStore</code> a different
+  <code>destinationPath</code> or <code>serverName</code>, so that it never shares a folder with the live
+  cluster's backups.
 </div>
 
 <h3>Restore media from Ceph RGW</h3>
