@@ -7,7 +7,7 @@ Automated daily sync of media libraries to Ceph Object Storage (RGW).
 1. **Music Sync** - Mirrors `~/Music` to the `music-library` bucket nightly at 00:00 (`ops media sync music`)
 2. **Pictures Sync** - Mirrors `~/Pictures/pictures` to the `pictures` bucket nightly at 00:30 (`ops media sync pictures`)
 
-These are syncs (mirrors), not backups. `~/Music` and `~/Pictures` have no restic backup today (excluded in dotfiles `restic-excludes.txt`); the buckets' 30-day versions are only an undo window for a bad sync. A real backup is planned in #208. Since #196 the units run `ops media sync <target>` (rclone, `scripts/media.nu`); the old mc scripts `sync-*-to-ceph.sh` are kept only for rollback.
+These are syncs (mirrors), not backups. `~/Music` and `~/Pictures` have no restic backup today (excluded in dotfiles `restic-excludes.txt`); the buckets' 30-day versions are only an undo window for a bad sync. A real backup is planned in #208. Since #196 the units run `ops media sync <target>` (rclone, `scripts/media.nu`).
 
 ---
 
@@ -98,7 +98,7 @@ sudo systemctl start pictures-sync.timer
 
 - **Service**: `/etc/systemd/system/pictures-sync.service` - Defines what to run
 - **Timer**: `/etc/systemd/system/pictures-sync.timer` - Defines when to run
-- **Command**: `ops media sync pictures` (`scripts/media.nu`, run through devbox) - Actual sync; one run at a time (flock). The old `scripts/sync-pictures-to-ceph.sh` is kept only for rollback
+- **Command**: `ops media sync pictures` (`scripts/media.nu`, run through devbox) - Actual sync; one run at a time (flock).
 - **Log**: `/var/log/pictures-sync.log` - Sync output and errors
 
 ### Uninstall
@@ -198,7 +198,7 @@ sudo systemctl start music-sync.timer
 
 - **Service**: `/etc/systemd/system/music-sync.service` - Defines what to run
 - **Timer**: `/etc/systemd/system/music-sync.timer` - Defines when to run
-- **Command**: `ops media sync music` (`scripts/media.nu`, run through devbox) - Actual sync; one run at a time (flock). The old `scripts/sync-music-to-ceph.sh` is kept only for rollback
+- **Command**: `ops media sync music` (`scripts/media.nu`, run through devbox) - Actual sync; one run at a time (flock).
 - **Log**: `/var/log/music-sync.log` - Sync output and errors
 
 ### Troubleshooting
@@ -259,12 +259,13 @@ systemctl list-timers | grep -E "music-sync|pictures-sync"
 
 ### Check Ceph RGW connectivity
 ```bash
-# Verify mc can connect to ceph-rgw
-mc ls ceph-rgw/
+# Verify rclone can reach Ceph RGW
+cd ~/dotfiles
+devbox run -- just rclone lsd ceph:
 
 # Check specific buckets
-mc du ceph-rgw/music-library
-mc du ceph-rgw/pictures
+devbox run -- just rclone size ceph:music-library
+devbox run -- just rclone size ceph:pictures
 ```
 
 ### View all sync service logs
@@ -279,16 +280,12 @@ sudo journalctl -u pictures-sync.service --since today
 sudo journalctl -u music-sync.service -u pictures-sync.service --since today
 ```
 
-### Test scripts manually
+### Test the syncs manually
 ```bash
 # Dry runs (change nothing), then the read-only comparison
 just media-sync music --dry-run
 just media-sync pictures --dry-run
 just media-check
-
-# Rollback only: the old mc scripts
-/home/jconlon/git/ops-microk8s/scripts/sync-music-to-ceph.sh
-/home/jconlon/git/ops-microk8s/scripts/sync-pictures-to-ceph.sh
 ```
 
 ---

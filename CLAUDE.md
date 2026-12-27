@@ -277,7 +277,7 @@ echo 'nvme-tcp' | sudo tee -a /etc/modules-load.d/microk8s.conf
 - **Wallabag**: https://wallabag.verticon.com
 - **Hasura**: https://hasura.verticon.com
 - **Kafka UI**: https://kafka.verticon.com
-- **Ceph RGW (S3)**: https://s3.verticon.com — path-style access. Use rclone: `cd ~/dotfiles && devbox run -- just rclone lsd ceph:` (remotes `ceph`, `ceph-argo`, `ceph-harbor`; keys from GSM). Buckets, quotas and examples: `docs/object-storage-design.html`. `mc` is being retired (#196)
+- **Ceph RGW (S3)**: https://s3.verticon.com — path-style access. Use rclone: `cd ~/dotfiles && devbox run -- just rclone lsd ceph:` (remotes `ceph`, `ceph-argo`, `ceph-harbor`; keys from GSM). Buckets, quotas and examples: `docs/object-storage-design.html`. Bucket policies, versioning and lifecycle rules: `aws` (`awscli2` in this repo's devbox), see `rook-ceph/object-storage/README.md`. rclone replaced `mc` (#196)
 - **Apicurio Registry**: https://schema-registry.verticon.com (UI at /ui, REST at /apis/registry/v2, ccompat at /apis/ccompat/v6)
 - **vLLM (OpenAI API)**: https://vllm.verticon.com — net-new addition (vLLM never had a Caddy entry or hostname before; not a migration cutover). chat completions (`/v1/*` except `/v1/models`, which the router answers without a key) need `Authorization: Bearer <key>` (#167); in-cluster callers use `http://vllm-router-service.vllm.svc.cluster.local` (ClusterIP, #169); the key is in `~/.config/verticon/vllm-api-key` — pass it without printing: `printf 'Authorization: Bearer %s\n' "$(cat ~/.config/verticon/vllm-api-key)" | curl -H @- https://vllm.verticon.com/v1/models`
 - **Jellyfin**: https://jellyfin.verticon.com — media server, net-new addition (#116; never had a Caddy entry)
@@ -315,8 +315,6 @@ ops-microk8s/
 │   ├── loki.nu                   # `ops loki` — syslog/journal/iDRAC queries
 │   ├── media.nu                  # `ops media` — rclone mirror of ~/Music, ~/Pictures to Ceph (#196)
 │   ├── decode_atom_entries.py    # Avro decoder used by `ops freshrss update-review`
-│   ├── sync-music-to-ceph.sh     # Rollback only (old mc sync; superseded by media.nu)
-│   ├── sync-pictures-to-ceph.sh  # Rollback only (old mc sync; superseded by media.nu)
 │   ├── hooks/                    # Git hooks: pre-commit (gitleaks, opt-in via `just install-hooks`) + README
 │   ├── systemd/                  # Systemd units for sync jobs + alertmanager-notify
 │   └── restic/                   # Restic backup scripts and systemd units

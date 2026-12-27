@@ -664,8 +664,7 @@ ops-microk8s/
 │   ├── cluster.nu                   # Cluster health/uptime via Prometheus
 │   ├── freshrss.nu                  # FreshRSS DB access and feed generation
 │   ├── kafka.nu                     # Kafka Schema Registry commands
-│   ├── sync-music-to-ceph.sh        # Sync ~/Music to Ceph RGW
-│   ├── sync-pictures-to-ceph.sh     # Sync ~/Pictures to Ceph RGW
+│   ├── media.nu                     # Mirror ~/Music and ~/Pictures/pictures to Ceph RGW (rclone)
 │   ├── systemd/                     # Systemd units for sync jobs
 │   └── restic/                      # Restic backup scripts and systemd units
 │

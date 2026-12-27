@@ -21,8 +21,6 @@ scripts/
 ├── decode_atom_entries.py       # Avro decoder for the Ceph atom-entries bucket, used by freshrss.nu update-review
 ├── test_decode_atom_entries.py  # pytest unit tests for decode_atom_entries.py
 ├── requirements.txt             # Python deps for decode_atom_entries.py (fastavro, pytest)
-├── sync-music-to-ceph.sh        # Old mc-based music sync, kept for rollback until rclone has run two good nights (#196)
-├── sync-pictures-to-ceph.sh     # Old mc-based pictures sync, kept for rollback (#196)
 ├── hooks/                       # Git hooks
 │   ├── README.md                # pre-commit (gitleaks) and post-push (CI webhook) docs
 │   └── pre-commit               # gitleaks scan of staged changes (#163); installed via `just install-hooks`
@@ -365,7 +363,7 @@ Unlike the other generators, this command never touches Postgres. freshrss-strea
 ops freshrss update-review
 ```
 
-**Prerequisites:** the dotfiles teller file `/home/jconlon/dotfiles/rclone/.teller-rclone-ceph.yml` (GSM `access-key-ceph-lab` / `secret-key-ceph-lab`, the same key the `atom-entries-s3-sink` connector uses; until that file exists this command fails) and a valid gcloud login for teller to read GSM; `rclone` from this repo's devbox (see media.nu above; `kubectl` and `mc` are no longer used). `--bucket` accepts only `atom-entries`, and the temp download folder is removed even when a step fails; `uv` on `PATH` (the decoder runs with `uv run --script`, which installs fastavro from the script's inline metadata into uv's cache, independent of the active venv; `uv pip install -r scripts/requirements.txt` is still needed for `just test-freshrss-scripts`); `/home/jconlon/git/news/docs/` must exist.
+**Prerequisites:** the dotfiles teller file `/home/jconlon/dotfiles/rclone/.teller-rclone-ceph.yml` (GSM `access-key-ceph-lab` / `secret-key-ceph-lab`, the same key the `atom-entries-s3-sink` connector uses) and a valid gcloud login for teller to read GSM; `rclone` from this repo's devbox (see media.nu above). `--bucket` accepts only `atom-entries`, and the temp download folder is removed even when a step fails; `uv` on `PATH` (the decoder runs with `uv run --script`, which installs fastavro from the script's inline metadata into uv's cache, independent of the active venv; `uv pip install -r scripts/requirements.txt` is still needed for `just test-freshrss-scripts`); `/home/jconlon/git/news/docs/` must exist.
 
 #### freshrss update-feed
 
@@ -394,30 +392,6 @@ uv pip install -r scripts/requirements.txt
 # Run the unit tests (synthetic Avro fixtures, no cluster/network needed)
 just test-freshrss-scripts
 ```
-
----
-
-## Bash Scripts
-
-### sync-music-to-ceph.sh
-
-**Superseded by `ops media sync music` (#196); kept only for rollback until the rclone units have run two good nights.** Syncs `~/Music` to the `ceph-rgw/music-library` Ceph RGW bucket using `mc mirror`. Excludes hidden files. Logs to `/var/log/music-sync.log`.
-
-```bash
-./scripts/sync-music-to-ceph.sh
-```
-
-The `music-sync` systemd unit now runs `ops media sync music` instead. See [systemd/README.md](systemd/README.md) for installation and management.
-
-### sync-pictures-to-ceph.sh
-
-**Superseded by `ops media sync pictures` (#196); kept only for rollback.** Syncs `~/Pictures/pictures` to the `ceph-rgw/pictures` Ceph RGW bucket using `mc mirror`. Excludes hidden files. Logs to `/var/log/pictures-sync.log`.
-
-```bash
-./scripts/sync-pictures-to-ceph.sh
-```
-
-The `pictures-sync` systemd unit now runs `ops media sync pictures` instead. See [systemd/README.md](systemd/README.md) for installation and management.
 
 ---
 
@@ -603,16 +577,21 @@ Once the secret exists, `cert-manager-gitops/resources/cluster-issuer.yaml`'s `d
 
 ### Harbor bootstrap — create registry S3 bucket
 
-After Harbor is deployed and the `harbor-s3-credentials` secret exists in the `harbor` namespace, create the registry bucket using `mc` via `s3.verticon.com` (issue #65):
+After Harbor is deployed and the `harbor-s3-credentials` secret exists in the `harbor` namespace, create the registry bucket with the AWS CLI (from this repo's devbox) via `s3.verticon.com` (issue #65). The keys go through the environment of a subshell, never on a command line. If a key is missing, the block stops before `aws`, which would otherwise fall back to other saved credentials:
 
 ```bash
-ACCESS_KEY=$(kubectl get secret harbor-s3-credentials -n harbor \
-  -o jsonpath='{.data.REGISTRY_STORAGE_S3_ACCESSKEY}' | base64 -d)
-SECRET_KEY=$(kubectl get secret harbor-s3-credentials -n harbor \
-  -o jsonpath='{.data.REGISTRY_STORAGE_S3_SECRETKEY}' | base64 -d)
-
-mc alias set ceph-harbor https://s3.verticon.com "$ACCESS_KEY" "$SECRET_KEY"
-mc mb ceph-harbor/harbor-registry
+(
+  export AWS_ENDPOINT_URL=https://s3.verticon.com AWS_DEFAULT_REGION=us-east-1
+  export AWS_ACCESS_KEY_ID="$(kubectl get secret harbor-s3-credentials -n harbor \
+    -o jsonpath='{.data.REGISTRY_STORAGE_S3_ACCESSKEY}' | base64 -d)"
+  export AWS_SECRET_ACCESS_KEY="$(kubectl get secret harbor-s3-credentials -n harbor \
+    -o jsonpath='{.data.REGISTRY_STORAGE_S3_SECRETKEY}' | base64 -d)"
+  if [ -n "$AWS_ACCESS_KEY_ID" ] && [ -n "$AWS_SECRET_ACCESS_KEY" ]; then
+    aws s3 mb s3://harbor-registry
+  else
+    echo "Harbor S3 key lookup failed: nothing was changed" >&2
+  fi
+)
 ```
 
 > **Note**: This bucket must be created before any image pushes to `registry.verticon.com`.
@@ -625,36 +604,43 @@ docker login registry.verticon.com   # admin / Harbor admin password
 docker pull alpine:latest
 docker tag alpine:latest registry.verticon.com/library/alpine:test
 docker push registry.verticon.com/library/alpine:test
-mc ls -r ceph-harbor/harbor-registry   # confirm layers stored in Ceph
+
+# Confirm the layers are stored in Ceph
+cd ~/dotfiles
+devbox run -- just rclone size ceph-harbor:harbor-registry
 ```
 
 ---
 
 ### Argo Workflows bootstrap
 
-After the `argo-workflows-storage` ArgoCD app syncs (CephObjectStoreUser becomes Ready), run once to create S3 credentials and the artifact bucket:
+After the `argo-workflows-storage` ArgoCD app syncs (CephObjectStoreUser becomes Ready), run once to create S3 credentials and the artifact bucket. The block copies the S3 keys that Rook generated to the `argo-workflows` namespace, then creates the bucket with the AWS CLI (from this repo's devbox) via `s3.verticon.com` (issue #65). The keys never go on a command line. If a lookup returns nothing, it changes nothing, so a live Secret is not overwritten with empty values:
 
 ```bash
-# Copy Rook-generated S3 credentials to argo-workflows namespace
 SECRET_NAME=$(kubectl get cephobjectstoreuser argo-artifact-user -n rook-ceph \
   -o jsonpath='{.status.info.secretName}')
 ACCESS_KEY=$(kubectl get secret "$SECRET_NAME" -n rook-ceph -o jsonpath='{.data.AccessKey}' | base64 -d)
 SECRET_KEY=$(kubectl get secret "$SECRET_NAME" -n rook-ceph -o jsonpath='{.data.SecretKey}' | base64 -d)
-kubectl create namespace argo-workflows --dry-run=client -o yaml | kubectl apply -f -
-kubectl create secret generic argo-workflows-s3-credentials \
-  --namespace argo-workflows \
-  --from-literal=AWS_ACCESS_KEY_ID="$ACCESS_KEY" \
-  --from-literal=AWS_SECRET_ACCESS_KEY="$SECRET_KEY" \
-  --dry-run=client -o yaml | kubectl apply -f -
-
-# Create the artifact bucket via mc using s3.verticon.com (issue #65)
-# MC_HOST_ceph is set in the devbox init_hook — credentials from the secret above
-mc alias set ceph https://s3.verticon.com "$ACCESS_KEY" "$SECRET_KEY"
-mc mb ceph/argo-artifacts
+if [ -n "$SECRET_NAME" ] && [ -n "$ACCESS_KEY" ] && [ -n "$SECRET_KEY" ]; then
+  kubectl create namespace argo-workflows --dry-run=client -o yaml | kubectl apply -f -
+  kubectl create secret generic argo-workflows-s3-credentials \
+    --namespace argo-workflows \
+    --from-file=AWS_ACCESS_KEY_ID=<(printf %s "$ACCESS_KEY") \
+    --from-file=AWS_SECRET_ACCESS_KEY=<(printf %s "$SECRET_KEY") \
+    --dry-run=client -o yaml | kubectl apply -f -
+  (
+    export AWS_ENDPOINT_URL=https://s3.verticon.com AWS_DEFAULT_REGION=us-east-1
+    export AWS_ACCESS_KEY_ID="$ACCESS_KEY" AWS_SECRET_ACCESS_KEY="$SECRET_KEY"
+    aws s3 mb s3://argo-artifacts
+  )
+else
+  echo "Argo S3 key lookup failed: nothing was changed" >&2
+fi
+unset SECRET_NAME ACCESS_KEY SECRET_KEY
 ```
 
 > **Note**: `radosgw-admin bucket create` does not exist — bucket creation must be done
-> via an S3 client (`mc`, `aws`, etc.) against the RGW endpoint. The `argo-artifacts`
+> via an S3 client (`aws`, `rclone`) against the RGW endpoint. The `argo-artifacts`
 > bucket must be created before any workflows are submitted; without it every workflow
 > will fail with `exit code 64: The specified bucket does not exist` (issue #58).
 

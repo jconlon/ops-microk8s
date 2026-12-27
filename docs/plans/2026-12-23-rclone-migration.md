@@ -96,8 +96,15 @@ A good scheduled night: both services ran from their timers (music 00:00, pictur
 
 ## Rollback
 
-- Before step 9: revert the commits and reinstall the old units; `mc` and its `ceph-rgw` alias still work.
-- After step 9: fix forward. Upstream mc is archived, so do not count on downloading it again. A bad sync can be undone within the 30-day version window; the local files are the originals. Neither is a backup, and these folders have no backup today (D6, #208).
+- **Only before any other step 9 removal**, on mullet. The old scripts need `/usr/local/bin/mc` and its `ceph-rgw` alias (they do not use `MC_HOST_ceph`). The alias is in `~/.mc/config.json`, and `~/.mc` is a symlink into dotfiles (`mc/.mc`). The dotfiles removals come first and delete that file; it is git-ignored, so git cannot bring it back. The old scripts (last in `4eb1a93`) and the old units (last in the parent of `4f17d17`) are only in git history. Restore them with `git checkout`, which keeps the file mode: the units run the scripts directly, and a script without the execute bit fails with 203/EXEC.
+
+  ```bash
+  git checkout 4eb1a93 -- scripts/sync-music-to-ceph.sh scripts/sync-pictures-to-ceph.sh
+  git checkout '4f17d17^' -- scripts/systemd/{music,pictures}-sync.{service,timer}
+  ```
+
+  Then reinstall the 4 unit files as in step 7.
+- **After the dotfiles or host removals of step 9:** fix forward. Upstream mc is archived, so do not count on downloading it again. A bad sync can be undone within the 30-day version window; the local files are the originals. Neither is a backup, and these folders have no backup today (D6, #208).
 
 ## Inventory: ops-microk8s
 
@@ -156,25 +163,25 @@ Analyze jconlon's and cindy's data on red: what should be a restic backup and wh
 | Research: credentials, sync design, inventory, plan | researcher | done 2026-12-23 |
 | Decisions D1-D5 | user | done 2026-12-23 |
 | Decision D6 (option B) | user | done 2026-12-23 |
-| 1. Teller file | dotfiles session | created 2026-12-23 and in use (`~/dotfiles/rclone/.teller-rclone-ceph.yml`); **dotfiles commit pending**: still untracked there, the dotfiles session must commit it |
+| 1. Teller file | dotfiles session | done: created 2026-12-23 and in use (`~/dotfiles/rclone/.teller-rclone-ceph.yml`); committed in dotfiles `63fb932` |
 | 2. rclone (and awscli2) in devbox | coder | done 2026-12-23, reviewed; committed in `ac05eb9` |
 | 3. `scripts/media.nu`, recipes, `freshrss.nu` | coder | done 2026-12-23, reviewed (3 rounds), 43 local tests pass; committed in `4f17d17` |
 | 4. Dry-run compare against both buckets | coder | done 2026-12-23, repeated 2026-12-24 01:42 EST: music 3209 checks, pictures 8120 checks, nothing to transfer, 0 deletes; `just media-check` 0 differences, no future mtimes |
 | 5. First real run by hand | coder | real syncs done 2026-12-24 01:42-01:43 EST (both exit 0, nothing transferred or deleted; see Log). `ops freshrss update-review`: tested 2026-12-23 with `--review-file <scratch>`, output byte-identical to the real `review.md`; the real run is **still to do** |
 | 6. New units and timers | coder | done: implemented and reviewed 2026-12-23, committed in `4f17d17` and pushed |
 | 7. Install units | user (sudo) | done 2026-12-24 about 02:06 EST: the 4 new units replaced the old mc ones; timers music 00:00, pictures 00:30 (one run each, `Persistent=true`). `pictures-sync.service` has run once from the new unit, exit 0; `music-sync.service` runs from it for the first time on 2026-12-25 00:00 |
-| 8. Remove old scripts and `MC_HOST_ceph`, docs (after two good nights) | coder | pending; earliest after the 2026-12-26 runs |
-| 9. freshrss repo, dotfiles and host removals (after two good nights) | freshrss / dotfiles sessions, user | pending |
+| 8. Remove old scripts and `MC_HOST_ceph`, docs (after two good nights) | coder | done 2026-12-26, after the two good nights (see Log): both scripts and `MC_HOST_ceph` removed, docs moved to rclone and `awscli2` |
+| 9. freshrss repo, dotfiles and host removals (after two good nights) | freshrss / dotfiles sessions, user | partly done: the freshrss repo is off `mc` (2026-12-26, freshrss commit `cf59740`, pushed). Open: the dotfiles removals and the user's host removals (mullet, trout) |
 | 10. Old cloud keys | — | out of scope (D5) |
 
-**Installed timers (checked 2026-12-24 02:07 EST):** mullet runs the new units; all 4 files in `/etc/systemd/system` are identical to `scripts/systemd/`. Next runs: music Fri 2026-12-25 00:00, pictures Fri 2026-12-25 00:30. The two nights for D2 are 2026-12-25 and 2026-12-26, if both are good. The catch-up pictures run of 2026-12-24 02:06 does not count as a night (see Log).
+**Installed timers (checked 2026-12-24 02:07 EST):** mullet runs the new units; all 4 files in `/etc/systemd/system` are identical to `scripts/systemd/`. Next runs: music Fri 2026-12-25 00:00, pictures Fri 2026-12-25 00:30. The two nights for D2 were 2026-12-25 and 2026-12-26; both were good. The catch-up pictures run of 2026-12-24 02:06 does not count as a night (see Log).
 
 **Next steps, in order:**
 
-1. Two good scheduled nights with rclone (D2): 2026-12-25 and 2026-12-26, music 00:00 and pictures 00:30. Check both services, the logs and `just media-check` after each.
-2. Steps 8 and 9, at the earliest after the 2026-12-26 runs.
+1. Rest of step 9: the dotfiles session's removals, then the user's host removals on mullet and trout.
+2. After the host removals, check that the next night's syncs exit 0.
 
-Also open: the dotfiles commit of the teller file (step 1) and the real `ops freshrss update-review` run (step 5).
+Also open: the real `ops freshrss update-review` run (step 5).
 
 ## Log
 
@@ -182,3 +189,4 @@ Also open: the dotfiles commit of the teller file (step 1) and the real `ops fre
 - 2026-12-23: user chose option B (D6): no change to the music and pictures data or to restic; these folders have no backup today (restic excludes them), the real backup is #208 (on hold); scope rule and rollback wording fixed. Part A (steps 2, 3 and 6) implemented and reviewed in three rounds (round 3: nothing blocking), 43 local tests pass, not committed. Timers: music 00:00, pictures 00:30. Commit waits for the teller file and clean Ceph dry runs. Step 8 list for `docs/backups.html` extended (reviewer round 3, S1).
 - 2026-12-24: first real rclone runs by hand on mullet (rclone 1.75.1), 01:42-01:43 EST, no old mc unit active. Fresh dry runs first: both exit 0, nothing to transfer or delete. Then `just media-sync music`: exit 0, 4 s, both passes 3209/3209 checks, 0 B transferred, 0 deletes, 0 errors; bucket 3209 objects, 72.368 GiB. `just media-sync pictures`: exit 0, 5 s, both passes 8120/8120 checks, 0 B transferred, 0 deletes, 0 errors; bucket 8120 objects, 14.865 GiB. `just media-check`: exit 0, 0 differences in both, no future mtimes. Because nothing had changed locally, these runs did not exercise a real upload or delete against Ceph. `ops freshrss update-review` (rest of step 5) was not run. The installed units are still the old mc ones: music at 00:00 and 02:00, pictures at 00:00 and 03:00.
 - 2026-12-24, about 02:06 EST: step 7 done by the user on mullet: the 4 new units copied to `/etc/systemd/system`, both logs set to mode 640, `daemon-reload`, both timers restarted (both services were inactive). The restart fired `pictures-sync.service` at once: with `Persistent=true`, the last trigger (00:00, old timer) was before the new 00:30 slot, so systemd caught it up. Music was not caught up, because its last trigger (02:00:01, the old mc run) was after its 00:00 slot. Result of the pictures run (`ops media sync pictures`): 02:06:13 to 02:06:18, exit 0, both passes 8120/8120 checks, 0 B transferred, 0 deletes, no errors; bucket 8120 objects, 14.865 GiB. It proves that devbox, teller with jconlon's gcloud login, and rclone work under systemd. It does **not** count as one of the two good nights (D2): it was a catch-up set off by the install, and music did not run. As before, there was nothing to upload or delete.
+- 2026-12-26: both scheduled nights were good (D2). 2026-12-25 and 2026-12-26, music at 00:00 and pictures at 00:30: all four runs exited 0 with nothing to transfer or delete (music 3209/3209 checks, pictures 8120/8120). `just media-check` on 2026-12-26: 0 differences in both, no future mtimes. The user approved step 8 the same day, and it was done: old scripts and `MC_HOST_ceph` removed, docs updated. The freshrss repo part of step 9 is done and pushed (`cf59740`).

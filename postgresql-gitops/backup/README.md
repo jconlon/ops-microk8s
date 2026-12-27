@@ -63,13 +63,15 @@ kubectl cnpg backup production-postgresql -n postgresql-system
 ### Verify S3 Contents
 
 ```bash
-devbox run -- mc ls ceph-rgw/postgresql-backups/production/
-devbox run -- mc ls ceph-rgw/postgresql-backups/production/wals/
+cd ~/dotfiles
+devbox run -- just rclone lsf ceph:postgresql-backups/production/production-postgresql/base/   # base backups
+devbox run -- just rclone lsf ceph:postgresql-backups/production/production-postgresql/wals/   # WAL folders
+devbox run -- just rclone size ceph:postgresql-backups
 ```
 
 ## Restore Procedure
 
-Create a new cluster from backup:
+Create a new cluster from backup. The name of the external cluster is also the folder that CloudNativePG reads under the destination path, so it must be `production-postgresql`, the name of the live cluster:
 
 ```yaml
 apiVersion: postgresql.cnpg.io/v1
@@ -79,14 +81,15 @@ metadata:
   namespace: postgresql-system
 spec:
   instances: 3
+  imageName: ghcr.io/cloudnative-pg/postgresql:17.5  # same major version as the live cluster
   bootstrap:
     recovery:
-      source: production-postgresql-backup
+      source: production-postgresql
   storage:
     size: 120Gi
     storageClass: rook-ceph-block
   externalClusters:
-    - name: production-postgresql-backup
+    - name: production-postgresql
       barmanObjectStore:
         destinationPath: "s3://postgresql-backups/production/"
         endpointURL: "http://rook-ceph-rgw-rook-ceph-rgw.rook-ceph.svc:80"
@@ -98,6 +101,8 @@ spec:
             name: ceph-s3-credentials
             key: ACCESS_SECRET_KEY
 ```
+
+The example has no `backup` section, so the new cluster only reads from the bucket and archives no WAL of its own. If you add one, give its `barmanObjectStore` a different `destinationPath` or `serverName`, so that it never shares a folder with the live cluster's backups.
 
 ## Files
 
@@ -119,7 +124,7 @@ kubectl logs -n postgresql-system production-postgresql-1 -c postgres | grep arc
 ### Backup Fails
 
 - Verify `ceph-s3-credentials` secret exists in `postgresql-system`
-- Verify bucket exists: `devbox run -- mc ls ceph-rgw/postgresql-backups/`
+- Verify bucket exists: `cd ~/dotfiles && devbox run -- just rclone lsf ceph:postgresql-backups`
 - Check Ceph RGW service is reachable from postgresql pods
 
 ## References
