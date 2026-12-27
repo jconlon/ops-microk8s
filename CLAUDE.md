@@ -43,7 +43,7 @@ This repository contains the infrastructure configuration for a MicroK8s cluster
 
 ## Work Scope
 
-This repository covers **cluster infrastructure creation and management** — the platform layer that all projects run on.
+This repository covers **cluster infrastructure creation and management** — the platform layer that all projects run on. It is the **focal repo for cluster maintenance** and holds the dot-agent-deck orchestration (`.dot-agent-deck.toml`, guide: `docs/agents/dot-agent-deck-orchestration.md`).
 
 **In scope:**
 
@@ -55,10 +55,20 @@ This repository covers **cluster infrastructure creation and management** — th
 
 **Out of scope:**
 
-- Individual machine OS configuration and tooling → [`dotfiles`](https://gitlab.com/jconlon1/dotfiles) repo
+- Machine and network maintenance (OS configuration, tooling) → [`dotfiles`](https://gitlab.com/jconlon1/dotfiles) repo (GitLab, private): the sibling focal repo, not a child of this one; it works with the `docs` repo (GitLab, private)
 - Project-specific development and application logic → tracked in each project's own repo and tagged with the `project` label in their issues
 
-Projects may open issues here when they need cluster-level support (secrets, storage, ingress, service accounts, etc.).
+Projects may open issues here when they need cluster-level support (secrets, storage, ingress, service accounts, etc.). `ops github issues-all` lists issues across the GitHub repos only, not GitLab.
+
+**Dependent repos:**
+
+| Repo | Host | Link to the cluster |
+|---|---|---|
+| `freshrss` | GitHub | Holds the manifests for the FreshRSS review pipeline: Kafka connectors and the `streams` Deployment |
+| `freshrss-streams` | GitHub | Runs as `streams` in namespace `freshrss`; uses Kafka, Apicurio and vLLM; `just push` triggers its image build here |
+| `project-templates` | GitHub | Holds the canonical `post-push` CI hook that calls the Argo Events webhook; new project repos start from it |
+
+The `news` site repo is related too: `ops freshrss update-*` writes its pages from FreshRSS and Ceph data. `issues-all` also covers repos with no active cluster link in this repo's files: `freshrss-producer` and `freshrss-enricher-article` (deprecated, not deployed), `jellyfin` (archived; its manifests are in `jellyfin-gitops/`, see `docs/adr/0001-app-repo-vs-monorepo.md`) and `mcp-testing` (not mentioned elsewhere here).
 
 ## Architecture
 
