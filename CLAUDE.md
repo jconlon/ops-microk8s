@@ -195,7 +195,7 @@ kubectl get pods -n apicurio-registry
 
 > **Note**: Monitoring stack is deployed via ArgoCD. See `argoCD-apps/monitoring-apps.yaml`.
 
-> **Alert rules**: PrometheusRules live in `monitoring/rules/` (ArgoCD app `cluster-rules`). Alertmanager's receiver is `null`; alerts are delivered only by the desktop poller `ops alertmanager notify` (see `docs/notifications.html`; off-box channel #165).
+> **Alert rules**: PrometheusRules live in `monitoring/rules/` (ArgoCD app `cluster-rules`). Alertmanager's receiver is `null`; alerts are delivered only by the desktop poller `ops alertmanager notify` (see `docs/notifications.html`; off-box channel #165). Prometheus and Alertmanager are separate ArgoCD apps, joined only by `prometheusSpec.alertingEndpoints` in `monitoring/helm/prometheus-only-values.yaml` (missing until December 2026, so no alert was ever delivered); `just test-suite monitoring` fails if Prometheus has no active Alertmanager or `Watchdog` is not in Alertmanager.
 
 ```bash
 # Get Grafana admin password (Secret from GSM grafana-admin-password via teller/.teller-grafana.yml, #160) -- copy to the clipboard, never print
@@ -474,7 +474,7 @@ _Project-specific instructions and facts—use only within this repository:_
 - All argocd commands use the `ops argocd` wrapper: e.g. `ops argocd list-app`
 - **For checking cluster state, prefer `just` recipes and chainsaw tests over raw kubectl:**
   - `just test` — run all e2e health checks (nodes, ceph, gpu, postgresql, argocd, kafka, apicurio, etc.)
-  - `just test-suite <suite>` — run a single suite (one per directory under `tests/`): `apicurio`, `argo-events`, `argo-workflows`, `argocd`, `cert-manager`, `cluster`, `freshrss`, `gpu`, `harbor`, `jellyfin`, `kafka`, `kafka-connect`, `kgateway`, `kured`, `loki`, `postgresql`, `storage`, `vllm` (`tests/e2e-build/` is not a suite: it holds the Dockerfile and manifest that `just test-build-e2e` builds and deploys)
+  - `just test-suite <suite>` — run a single suite (one per directory under `tests/`): `apicurio`, `argo-events`, `argo-workflows`, `argocd`, `cert-manager`, `cluster`, `freshrss`, `gpu`, `harbor`, `jellyfin`, `kafka`, `kafka-connect`, `kgateway`, `kured`, `loki`, `monitoring`, `postgresql`, `storage`, `vllm` (`tests/e2e-build/` is not a suite: it holds the Dockerfile and manifest that `just test-build-e2e` builds and deploys)
   - `just node-status` — node uptime + reboot-required
   - `just ceph-status` — Ceph cluster health
   - `just pg-status` — CloudNativePG cluster status

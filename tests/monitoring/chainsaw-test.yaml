@@ -1,0 +1,67 @@
+# The Prometheus -> Alertmanager link. Prometheus and Alertmanager are separate ArgoCD apps,
+# joined only by prometheusSpec.alertingEndpoints in monitoring/helm/prometheus-only-values.yaml.
+# When that link is missing every alert is lost without any visible error, and
+# PrometheusNotConnectedToAlertmanagers cannot be delivered either, so it is checked here.
+# Read-only: only GET queries; no alert or silence is created.
+# Each check makes up to 8 tries, 20 s apart, to cover the reload right after an ArgoCD sync.
+# Worst case 8 x 10 s (curl limit) + 7 x 20 s = 220 s: keep it below the 4 min step timeout.
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: prometheus-has-active-alertmanager
+spec:
+  description: Prometheus has discovered at least one active Alertmanager
+  steps:
+    - name: active-alertmanager
+      try:
+        - script:
+            timeout: 4m
+            content: |
+              check() {
+                RESULT=$(curl -sf --max-time 10 https://prometheus.verticon.com/api/v1/alertmanagers) \
+                  || { echo "FAIL: cannot query Prometheus /api/v1/alertmanagers"; return 1; }
+                URLS=$(echo "$RESULT" | jq -er 'select(.status == "success") | .data.activeAlertmanagers | map(.url) | join(" ")') \
+                  || { echo "FAIL: unexpected answer from Prometheus /api/v1/alertmanagers"; return 1; }
+                if [ -z "$URLS" ]; then
+                  echo "FAIL: Prometheus has no active Alertmanager, so no alert is delivered."
+                  echo "      Compare alertingEndpoints in monitoring/helm/prometheus-only-values.yaml with:"
+                  echo "      kubectl get svc -n monitoring"
+                  return 1
+                fi
+                echo "PASS: active Alertmanager: $URLS"
+              }
+              for TRY in 1 2 3 4 5 6 7 8; do
+                check && exit 0
+                [ "$TRY" -lt 8 ] && { echo "try $TRY/8 failed, next in 20s"; sleep 20; }
+              done
+              exit 1
+---
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: watchdog-reaches-alertmanager
+spec:
+  description: The always-firing Watchdog alert is present in Alertmanager, so alerts really arrive
+  steps:
+    - name: watchdog-in-alertmanager
+      try:
+        - script:
+            timeout: 4m
+            content: |
+              check() {
+                # No filter: Alertmanager returns active, silenced and inhibited alerts alike.
+                RESULT=$(curl -sf --max-time 10 https://alertmanager.verticon.com/api/v2/alerts) \
+                  || { echo "FAIL: cannot query Alertmanager /api/v2/alerts"; return 1; }
+                COUNTS=$(echo "$RESULT" | jq -er '"\(map(select(.labels.alertname == "Watchdog")) | length) \(length)"') \
+                  || { echo "FAIL: unexpected answer from Alertmanager /api/v2/alerts"; return 1; }
+                if [ "${COUNTS% *}" -eq 0 ]; then
+                  echo "FAIL: Watchdog is not in Alertmanager (it holds ${COUNTS#* } alerts): alerts from Prometheus do not arrive."
+                  return 1
+                fi
+                echo "PASS: Watchdog is in Alertmanager (it holds ${COUNTS#* } alerts)"
+              }
+              for TRY in 1 2 3 4 5 6 7 8; do
+                check && exit 0
+                [ "$TRY" -lt 8 ] && { echo "try $TRY/8 failed, next in 20s"; sleep 20; }
+              done
+              exit 1

@@ -64,7 +64,7 @@ Sourced by the `ops` wrapper script. Run from the `ops-microk8s` directory.
 
 ### alertmanager.nu
 
-Polls Alertmanager for active alerts and sends desktop notifications via `notify-send` — see `scripts/systemd/README.md`'s Alertmanager Desktop Notifications section for the `systemd --user` timer that runs this every 5 minutes on mullet's desktop. Dedupes by fingerprint against `~/.cache/ops-microk8s/alertmanager-notified.json` so a still-firing alert only notifies once (plus once more on resolution).
+Polls Alertmanager for active alerts and sends desktop notifications via `notify-send` — see `scripts/systemd/README.md`'s Alertmanager Desktop Notifications section for the `systemd --user` timer that runs this every 5 minutes on mullet's desktop. Dedupes by fingerprint against `~/.cache/ops-microk8s/alertmanager-notified.json` so a still-firing alert only notifies once (plus once more on resolution). An empty result can also mean that Prometheus is not connected to Alertmanager: check with `just test-suite monitoring`.
 
 | Command | Description |
 |---|---|

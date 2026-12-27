@@ -159,7 +159,7 @@
 
 <p class="breadcrumb"><a href="index.html">ops-microk8s</a> › Alerting &amp; Notifications</p>
 <h1>Alerting &amp; Notifications</h1>
-<p class="subtitle">How a firing Prometheus alert actually reaches someone — desktop notifications on mullet · Updated 2026-08-29</p>
+<p class="subtitle">How a firing Prometheus alert actually reaches someone — desktop notifications on mullet · Updated 2026-12-26</p>
 
 <div class="callout callout-warn">
   <strong>Before 2026-08-29, no alert notified anyone.</strong> Alertmanager routed everything to a
@@ -168,6 +168,15 @@
   <a href="https://github.com/jconlon/ops-microk8s/issues/79">#79</a> and
   <a href="https://github.com/jconlon/ops-microk8s/issues/43">#43</a> both trace back to real incidents
   that went unnoticed for hours-to-days as a direct result.
+</div>
+
+<div class="callout callout-warn">
+  <strong>From 2026-08-29 until late December 2026, still no alert notified anyone.</strong> The desktop
+  poller ran, but Prometheus had no Alertmanager configured: the two are separate ArgoCD apps, and
+  <code>alertingEndpoints</code> was never set. Alertmanager stayed empty, without even
+  <code>Watchdog</code>, and a PostgreSQL replica was down for two days unnoticed (found 2026-12-26). The
+  link is now set in <code>monitoring/helm/prometheus-only-values.yaml</code>, and
+  <code>just test-suite monitoring</code> fails if it breaks.
 </div>
 
 <div class="grid-3">
@@ -198,6 +207,13 @@
   <span class="flow-arrow">— new/resolved only —▶</span>
   <span class="flow-node">notify-send</span>
 </div>
+<p>Prometheus finds Alertmanager through <code>prometheusSpec.alertingEndpoints</code>, which names the Service
+<code>alertmanager-kube-promethe-alertmanager</code> (port <code>http-web</code>) of the separate
+<code>alertmanager</code> app. If this link breaks, the poller sees an empty list, which looks the same as "no
+alerts", and <code>PrometheusNotConnectedToAlertmanagers</code> cannot be delivered either. Check it with
+<code>just test-suite monitoring</code>: Prometheus must have an active Alertmanager, and
+<code>Watchdog</code> must be present in Alertmanager. Nothing runs this test on a schedule; a dead-man's switch is
+<a href="https://github.com/jconlon/ops-microk8s/issues/165">#165</a>.</p>
 <p><code>scripts/alertmanager.nu</code> (<code>ops alertmanager notify</code>) queries
 <code>GET https://alertmanager.verticon.com/api/v2/alerts?active=true&amp;silenced=false&amp;inhibited=false</code>,
 drops the always-firing <code>Watchdog</code> heartbeat alert, and diffs the result against
@@ -329,14 +345,18 @@ notify-send was chosen instead because:</p>
   </tbody>
 </table>
 <p style="font-size:0.85rem; color:var(--muted);">Every PrometheusRule in <code>monitoring/rules/</code>
-(ArgoCD app <code>cluster-rules</code>), plus the kured rules in <code>kured-gitops/monitoring/</code>, is
-picked up automatically — the notify script doesn't need per-alert configuration, it reacts to anything
-Alertmanager reports as active (minus <code>Watchdog</code>).</p>
+(ArgoCD app <code>cluster-rules</code>), plus the kured rules in <code>kured-gitops/monitoring/</code> and the
+kube-prometheus-stack and Ceph default rules (not listed here, e.g. <code>KubePodCrashLooping</code>,
+<code>TargetDown</code>, <code>CephClusterWarning</code>), is picked up automatically — the notify script
+doesn't need per-alert configuration, it reacts to anything Alertmanager reports as active (minus
+<code>Watchdog</code>). Alertmanager's inhibition rules keep <code>InfoInhibitor</code> out,
+and also info alerts in a namespace where no warning or critical alert is firing.</p>
 
 <h2 id="limitations">Known Limitations</h2>
 <ul>
   <li><strong>Desktop-session only.</strong> No reach while away from mullet or logged out — see the callout above.</li>
-  <li><strong>Not end-to-end fire-tested.</strong> <code>KuredRebootStuck</code> is confirmed loaded and healthy in Prometheus, and the notify pipeline is confirmed working (tested with a synthetic tracked-alert resolve), but no <em>real</em> alert has fired through the whole chain yet. Worth confirming next time any cluster alert genuinely fires.</li>
+  <li><strong>Not end-to-end fire-tested.</strong> <code>KuredRebootStuck</code> is confirmed loaded and healthy in Prometheus, and the notify pipeline is confirmed working (tested with a synthetic tracked-alert resolve), but no <em>real</em> alert had gone through the whole chain by 2026-12-26 (Prometheus was not connected to Alertmanager, see the top of this page). Worth confirming next time any cluster alert genuinely fires.</li>
+  <li><strong>A flapping alert notifies on every change.</strong> Deduplication covers an alert that keeps firing; one that resolves and fires again gives a new pair of notifications each time. Alertmanager does not keep active alerts across a restart, and they expire if Prometheus is down for more than a few minutes; a poll in that gap reports every tracked alert as resolved, and then as new. A node reboot can cause it.</li>
   <li><strong>5-minute polling</strong> means up to a 5-minute delay between an alert going active/resolving and the notification appearing — acceptable for the current alert set, whose <code>for:</code> windows run from 1 minute to 48 hours and none of which needs a response within minutes. It matters most for the short-window alerts (<code>CertificateExpired</code> 1 min, <code>KgatewayWebsocketUpgradeRejected</code> and <code>MulletRootDiskCritical</code> 5 min; <code>KuredRebootLoop</code> has no <code>for:</code>), where the poll interval can be longer than the window itself.</li>
 </ul>
 

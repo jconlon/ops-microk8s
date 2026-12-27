@@ -68,6 +68,22 @@ prometheus:
     # External URL configuration for LoadBalancer access
     externalUrl: "https://prometheus.verticon.com"
 
+    # Alertmanager is a separate ArgoCD app (alertmanager.enabled is false
+    # below), so the chart does not connect the two: without this list
+    # Prometheus sends its alerts nowhere, and nothing reports it. The name is
+    # the chart Service of the `alertmanager` app (release name + chart name,
+    # cut at 26 characters, + "-alertmanager"); renaming that app or setting
+    # nameOverride/fullnameOverride there changes it. `port` is the Service's
+    # port NAME, so the port number does not matter. `just test-suite
+    # monitoring` fails if this stops matching.
+    alertingEndpoints:
+      - namespace: monitoring
+        name: alertmanager-kube-promethe-alertmanager
+        port: http-web
+        scheme: http
+        pathPrefix: /
+        apiVersion: v2
+
   # Prometheus service configuration
   service:
     # ClusterIP: kgateway is the only external entry (#157)
