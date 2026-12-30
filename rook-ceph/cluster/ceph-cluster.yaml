@@ -31,6 +31,18 @@ spec:
   network:
     provider: host
 
+  # Deep scrubs on the four HDD OSDs appear to stall Kafka's volumes. Favour
+  # client I/O and run one scrub at a time per OSD (Ceph 18.2.4 defaults:
+  # balanced, 3). The operator writes these to the mon config store; the OSDs
+  # pick them up without a restart.
+  # Rollback: set the values back to "balanced" and "3" and push. Removing the
+  # keys alone does NOT unset them: Rook leaves them in the store until
+  # `ceph config rm osd <option>` is run (after the removal has synced).
+  cephConfig:
+    osd:
+      osd_mclock_profile: "high_client_ops"
+      osd_max_scrubs: "1"
+
   crashCollector:
     disable: false
 

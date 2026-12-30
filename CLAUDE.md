@@ -85,6 +85,9 @@ The `news` site repo is related too: `ops freshrss update-*` writes its pages fr
 
 - **ArgoCD**: GitOps deployment tool, self-managed via Helm
 - **Rook/Ceph**: Distributed storage system with 3-way replication
+  - **Scrub settings**: `spec.cephConfig.osd` in `rook-ceph/cluster/ceph-cluster.yaml` (app `ceph-cluster`, auto-sync) sets `osd_mclock_profile: high_client_ops` (Ceph 18.2.4 default: `balanced`) and `osd_max_scrubs: 1` (default: 3). Why: deep scrubs on the four HDD OSDs correlate strongly with Kafka controller elections and request timeouts (cause not proven). This is a first step: it should remove overlapping scrubs but may do little for a single scrub. If stalls continue, next options are the Kafka timeouts, or SSD for the Kafka volumes or the OSD DB/WAL
+  - **Rollback and overrides**: a plain `git revert` does not undo these settings, because Rook leaves removed keys in the mon config store; set the values to `"balanced"` and `"3"` and push. A value set by hand with `ceph config set` is overwritten at the next full operator reconcile, so for a faster rebuild after a disk loss set `osd_mclock_profile: "high_recovery_ops"` temporarily in the CR. Check the profile name for typos: an invalid one reaches an assert in the OSD code
+  - **Never print credentials**: never run `ceph config dump` or `ceph config get mgr` unfiltered (they print the dashboard's RGW access and secret key, which belong to an all-powerful RGW system user), and always filter `radosgw-admin user info` (it prints keys). Read single options by name instead: `ceph config get osd <option>`
 - **Monitoring**: Prometheus stack with Grafana dashboards
 - **PostgreSQL**: CloudNativePG operator managing PostgreSQL clusters
 - **Kafka**: Strimzi operator, 3-broker KRaft cluster (no ZooKeeper), `kafka-system` namespace
