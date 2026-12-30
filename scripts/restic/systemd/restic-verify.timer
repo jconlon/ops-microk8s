@@ -1,6 +1,5 @@
 [Unit]
 Description=Monthly Restic repository integrity check
-Requires=restic-verify.service
 
 [Timer]
 # Run monthly on the 1st at 5:00 AM

@@ -1,6 +1,8 @@
 [Unit]
 Description=Restic prune old snapshots
 After=network-online.target
+# Ordering only: if a backup is queued or running, wait for it (repository lock)
+After=restic-backup.service
 Wants=network-online.target
 
 [Service]

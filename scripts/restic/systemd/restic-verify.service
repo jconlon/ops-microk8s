@@ -1,6 +1,8 @@
 [Unit]
 Description=Restic repository verification
 After=network-online.target
+# Ordering only: if a backup or prune is queued or running, wait for it (repository lock)
+After=restic-backup.service restic-prune.service
 Wants=network-online.target
 
 [Service]

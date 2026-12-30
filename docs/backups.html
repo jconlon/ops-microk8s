@@ -144,7 +144,7 @@
 
 <div class="breadcrumb"><a href="index.html">← Docs</a></div>
 <h1>Backups</h1>
-<p class="subtitle">ops-microk8s · Three independent backup strategies · Updated 2026-12-24</p>
+<p class="subtitle">ops-microk8s · Three independent backup strategies · Updated 2026-12-29</p>
 
 <div class="toc">
   <h4>Contents</h4>
@@ -254,9 +254,13 @@ Credentials are injected at runtime via Teller from Google Secret Manager — no
 
 <div class="callout callout-tip">
   <strong>Persistent timers:</strong> All timers use <code>Persistent=true</code>. If mullet was off
-  at the scheduled time, the job runs automatically on next boot (after the
-  <code>OnBootSec</code> delay). No missed backups due to downtime.
+  at the scheduled time, the job starts soon after the next boot. The backup timer also has
+  <code>OnBootSec=10min</code>, so a backup runs 10 minutes after every boot, whether or not one was missed.
 </div>
+
+<p>The jobs share one repository lock. Prune waits for a queued or running backup, and verify waits for a queued or
+running backup or prune (<code>After=</code> in the services). A backup started during prune or verify does not wait
+through systemd, but all three commands use <code>--retry-lock 30m</code>, so restic retries a locked repository for up to 30 minutes.</p>
 
 <h3>Ad-hoc commands</h3>
 <pre># Check timer status and next run
@@ -418,7 +422,7 @@ tail -f /var/log/pictures-sync.log</pre>
   <div class="tl-item">
     <div class="tl-time">5:00 AM 1st of month</div>
     <div class="tl-title">Restic verify</div>
-    <div class="tl-body">Read 5% of stored data, verify checksums, list 5 most recent snapshots</div>
+    <div class="tl-body">Read 5% of stored data and verify checksums</div>
   </div>
 </div>
 

@@ -1,13 +1,13 @@
 [Unit]
 Description=Daily Restic backup to Ceph
-Requires=restic-backup.service
 
 [Timer]
 # Run daily at 3:00 AM
 OnCalendar=*-*-* 03:00:00
 Persistent=true
 
-# Run 10 minutes after boot if missed
+# Also run 10 minutes after every boot, whether or not a run was missed
+# (Persistent=true above handles missed runs)
 OnBootSec=10min
 
 [Install]

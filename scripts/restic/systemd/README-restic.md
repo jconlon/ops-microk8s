@@ -108,6 +108,10 @@ systemctl is-active restic-verify.timer
 
 All timers have `Persistent=true`, meaning if the system was off during scheduled time, they will run shortly after boot.
 
+The backup timer also has `OnBootSec=10min`, so a backup runs 10 minutes after every boot, whether or not one was missed. Otherwise a boot starts a job only if its scheduled run was missed.
+
+The jobs share one repository lock, so the services are ordered with `After=`: prune waits for a queued or running backup, and verify waits for a queued or running backup or prune. The wait ends when the earlier job finishes, even if it failed. This also applies to a manual `systemctl start`, which blocks until then. The ordering works in one direction only: a backup started while prune or verify is already running is not held back by systemd, but restic itself retries the lock for up to 30 minutes (`--retry-lock 30m`) and fails only if the lock is held longer.
+
 ## Retention Policy
 
 Configured in the `restic-prune-ceph` script in `/home/jconlon/dotfiles/devbox.json`:
