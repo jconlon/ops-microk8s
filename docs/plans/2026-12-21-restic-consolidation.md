@@ -9,7 +9,7 @@ Times are mullet local time (EST) unless marked UTC.
 - `just restic` runs restic by hand against Ceph through teller (#193).
 - Unused restic scripts removed, docs corrected (#193, dotfiles !1).
 - Ceph repository address on HTTPS: GSM `restic-repository-ceph` v2, `s3:https://s3.verticon.com/restic-backups`; good backup confirmed 2026-12-20.
-- mullet's `/etc/environment` cut to PATH only (#194); checks passed 2026-12-21. Nightly backup check passed 2026-12-22 (03:00 run, snapshot `2926bde3`; credentials only from teller `.teller-restic-ceph.yml`). Still open: task 6, delete `/root/environment.bak-2026-12-21` around 2026-12-28.
+- mullet's `/etc/environment` cut to PATH only (#194); checks passed 2026-12-21. Nightly backup check passed 2026-12-22 (03:00 run, snapshot `2926bde3`; credentials only from teller `.teller-restic-ceph.yml`). Task 6 done: the user deleted the backup `/root/environment.bak-2026-12-21` on 2026-12-29.
 
 ## Findings (research 2026-12-21)
 
@@ -96,7 +96,7 @@ Credential creation, data deletion and sudo steps are the user's. Workers write 
 
 Follow-ups after closing #190, and where they are tracked:
 
-- Delete `/root/environment.bak-2026-12-21` around 2026-12-28: #194 task 6.
+- `/root/environment.bak-2026-12-21` on mullet: deleted by the user 2026-12-29 (#194 task 6).
 - `mcli` on mullet and trout: deleted 2026-12-27 (#196, closed 2026-12-28). trout's MinIO server: ports 9000 and 9001 on trout refuse connections (checked 2026-12-28); the removal command of 2026-12-21 showed no error, but a separate check that the three files are gone (`/usr/local/bin/minio`, `/etc/default/minio`, the unit) is not recorded.
 - rclone (#196 step 6): done 2026-12-24; `mc` deleted from all hosts 2026-12-27 (#196).
 - Dotfiles (under #196): off `mc` since 2026-12-27: the `mc/` package, `setup-minio`, the krew plugin `minio` and the old config folders are gone, and rclone replaces `mc`. Still there (checked in mullet's clone 2026-12-28): `restic/restic/.teller-restic-trout.yml` and `restic/restic/.teller-restic-trout-archive.yml` (neither works any more, see Plan item 2), and the Brave bookmark `http://tuna:9000/minio/audio/`.
