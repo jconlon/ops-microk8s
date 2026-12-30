@@ -330,7 +330,7 @@ ops-microk8s/
 │   └── restic/                   # Restic backup scripts and systemd units
 ├── teller/                       # Teller configs: Google Secret Manager → K8s secrets
 │   ├── .teller-apicurio.yml      # Apicurio DB role + operator DB credentials
-│   ├── .teller-argocd.yml        # ArgoCD repo credentials: read-only GitHub PAT for this repo (#204, #205)
+│   ├── .teller-argocd.yml        # ArgoCD repo credentials: one read-only GitHub PAT for this repo and freshrss (#204, #205)
 │   ├── .teller-argo-events.yml   # git-push webhook bearer token (issue #141)
 │   ├── .teller-argo-workflows.yml # Harbor robot account for Argo Workflows push/pull
 │   ├── .teller-cert-manager.yml  # Cloudflare DNS-01 API token (issue #109)

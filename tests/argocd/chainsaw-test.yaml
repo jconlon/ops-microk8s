@@ -179,7 +179,6 @@ spec:
   description: >-
     No ArgoCD repository/repo-creds Secret skips TLS or host key verification or
     forces plain HTTP, and there is at least one such Secret (#205).
-    Expected to fail until the freshrss Secret repo-26402675 is fixed.
   concurrent: false
   steps:
   - name: repo-secrets-tls-verified
@@ -197,7 +196,7 @@ spec:
             echo "FAIL: TLS or host key verification is off on:"
             echo "$BAD"
             case "$BAD" in *repo-26402675*)
-              echo "repo-26402675 (jconlon/freshrss) is known: this test stays red until the user fixes that Secret, see #205" ;;
+              echo "repo-26402675 is jconlon/freshrss: the user re-adds it with the add-repo command in teller/.teller-argocd.yml" ;;
             esac
             exit 1
           fi

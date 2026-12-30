@@ -7,11 +7,13 @@ Tracking file for the cut-over. Background and the full list of what reads the r
 ## A. Prepare (repo still public)
 
 - [x] USER: create the PAT (2026-12-24): fine-grained, this repo only, Contents read-only, in GSM as `argocd-repo-ops-microk8s` version 2 (enabled). Version 1 was not a GitHub token (401) and is already disabled. #205 calls the secret `argocd-repo-ops-microk8s-token`; the name without `-token` is the real one.
+  - Correction (USER, 2026-12-29): the PAT covers two repos, `jconlon/ops-microk8s` and `jconlon/freshrss`, not this repo only.
 - [x] Version 2 checked through teller (2026-12-24): one line, no whitespace, `github_pat_` prefix, and GitHub answers 200 on this repo. This proves the token is valid, not that it can read the repo once private.
 - [x] PAT expiry: **none**. USER chose a token without an expiration (decided 2026-12-24). This matches GitHub, which sends no `github-authentication-token-expiration` header for version 2. The token stays valid until it is revoked, so revoke it on GitHub if it may have leaked.
 - [x] (done 2026-12-24 with option (a): no `insecure` key left, the repo is Successful with INSECURE false, the 3 freshrss-repo apps are Synced, `just test-suite argocd` passes 3 of 3) Fix the freshrss credential, Secret `argocd/repo-26402675` (`insecure: true`). Either option from #205:
   - (a) no token needed: `kubectl patch secret repo-26402675 -n argocd --type json -p '[{"op":"remove","path":"/data/insecure"}]'`
   - (b) put its token in GSM, map it in `teller/.teller-argocd.yml` as `ARGOCD_REPO_TOKEN_FRESHRSS`, and run `just argocd-add-repo https://github.com/jconlon/freshrss`
+  - Update 2026-12-29: the freshrss token stopped working on 2026-12-28, when USER changed a GitHub token. On 2026-12-29 USER replaced it with the shared PAT, successfully: `just argocd-add-repo https://github.com/jconlon/freshrss --env-var ARGOCD_REPO_TOKEN_OPS_MICROK8S`. Option (b)'s separate GSM secret and `ARGOCD_REPO_TOKEN_FRESHRSS` mapping do not exist, on purpose. After a rotation of the PAT, both repos need `add-repo` again (steps in `teller/.teller-argocd.yml`).
 - [x] All 18 test suites pass after that fix (2026-12-24), `argocd-repo-secrets-tls-verified` included. They were run three at a time: 17 passed, and `kafka` failed once (the test consumer read nothing within its 10 s limit) and then passed twice when run alone.
 - [x] #205 code committed and pushed (`3389450`): `ops argocd add-repo`, `teller/.teller-argocd.yml`, `ops lint argocd`
 - [x] Sync test committed and pushed (`3389450`): `ops argocd sync-check` and the test `argocd-apps-syncing` (passed on 2026-12-24, 70 of 70 Synced)
@@ -44,13 +46,13 @@ Hard-refresh before trusting the sync check. Old results stay visible until Argo
 
 ## D. Rollback
 
-1. Fix the PAT (access or expiry), add it as a new GSM version, and run `just argocd-add-repo` again.
+1. Fix the PAT (access or expiry), add it as a new GSM version, and run `just argocd-add-repo` again, for both repos that use it (ops-microk8s and freshrss; commands in `teller/.teller-argocd.yml`).
 2. If that does not help quickly, USER makes the repo public again; ArgoCD then needs a hard refresh. An invalid stored PAT can still block access to a public repo: if so, remove the credential with `argocd repo rm https://github.com/jconlon/ops-microk8s --server argocd.verticon.com --argocd-context argocd.verticon.com`.
 
 ## E. Docs, after the switch
 
 - [ ] `CLAUDE.md`, "Secret scanning": replace "This repo is public". The rule stays: the history was public, and GitHub no longer scans the repo.
-- [ ] `README.md`, ArgoCD bootstrap: a rebuilt cluster needs the repo credential before `argoCD-apps/argocd-self-managed.yaml` and the app-of-apps are applied (bootstrap fallback in `teller/.teller-argocd.yml`)
+- [ ] `README.md`, ArgoCD bootstrap: a rebuilt cluster needs the repo credential before `argoCD-apps/argocd-self-managed.yaml` and the app-of-apps are applied (bootstrap fallback in `teller/.teller-argocd.yml`); the freshrss `add-repo` command follows once ArgoCD is up
 - [ ] Comments that call the repo public: `monitoring/helm/grafana-only-values.yaml:9` and `argo-workflows-gitops/templates/image-build-push.yaml:164`
 - [ ] PAT rotation and expiry in `README.md`, `CLAUDE.md` and `docs/` (the runbook is in `teller/.teller-argocd.yml`)
 
@@ -62,5 +64,5 @@ Hard-refresh before trusting the sync check. Old results stay visible until Argo
 - [x] `claude-code-review.yml`: removed (USER, 2026-12-24)
 - [ ] GitHub plan: protected branches on a private repo need GitHub Pro
 - [ ] Clones on other machines need a GitHub login to pull
-- [ ] freshrss credential (Secret `repo-26402675`): rotate its token if the old `add-repo` was ever used? (Fixing `insecure: true` is a step in A.)
+- [ ] freshrss credential (Secret `repo-26402675`): rotate its token if the old `add-repo` was ever used? (Fixing `insecure: true` is a step in A.) 2026-12-29: ArgoCD no longer uses that token, the shared PAT replaced it (see A). USER: check that the old token is revoked.
 - [ ] `ops argocd login` still passes the admin password in argv: open a follow-up issue?

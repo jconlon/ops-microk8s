@@ -1,12 +1,14 @@
 # Teller config for ArgoCD repository credentials (issues #204, #205)
-# One env var per repository, named ARGOCD_REPO_TOKEN_<REPO NAME> (upper case,
-# every character that is not a letter or digit becomes _). `ops argocd add-repo`
-# derives the name from the URL.
+# `ops argocd add-repo` derives the env var from the URL: ARGOCD_REPO_TOKEN_<REPO
+# NAME> (upper case, every character that is not a letter or digit becomes _).
+# --env-var names another one, for a repo that shares a token.
 #
-# argocd-repo-ops-microk8s is a GitHub fine-grained PAT: only the repository
-# jconlon/ops-microk8s, only "Contents: read-only". Created 2026-12-24 (v1) and
-# never handled by agents. It must be one line with no whitespace: add-repo refuses
-# anything else.
+# argocd-repo-ops-microk8s is a GitHub fine-grained PAT for TWO repositories,
+# despite its name: jconlon/ops-microk8s and jconlon/freshrss, only "Contents:
+# read-only". Created 2026-12-24 (v2; v1 was not a GitHub token) and never handled
+# by agents. It must be one line with no whitespace: add-repo refuses anything else.
+# On purpose there is no GSM secret argocd-repo-freshrss and no
+# ARGOCD_REPO_TOKEN_FRESHRSS mapping: freshrss uses this token (since 2026-12-29).
 
 project: ops-microk8s
 
@@ -21,28 +23,37 @@ providers:
 # argocd login that skips TLS verification, and ArgoCD tests the token against GitHub before it stores it:
 #
 #   just argocd-add-repo https://github.com/jconlon/ops-microk8s
-#   ops argocd list-repo      # INSECURE false, status Successful
+#   just argocd-add-repo https://github.com/jconlon/freshrss --env-var ARGOCD_REPO_TOKEN_OPS_MICROK8S
+#   ops argocd list-repo      # both: INSECURE false, status Successful
 #
-# While the GitHub repo is public that test catches an invalid or expired token,
-# but not a valid token without access to this repo (GitHub lets any valid token
-# read a public repo). Run the command again once the repo is private.
+# While a GitHub repo is public that test catches an invalid or expired token,
+# but not a valid token without access to the repo (GitHub lets any valid token
+# read a public repo). Run the ops-microk8s command again once that repo is
+# private; freshrss is private already.
 #
-# EXPIRY: a fine-grained PAT expires. When it does, ArgoCD can no longer fetch
-# the (private) repo: every Application that uses it goes to sync status Unknown
-# with a ComparisonError; running workloads are not affected. Record the expiry
-# date in docs/plans/2026-12-24-private-repo.md and rotate before it.
-# `just argocd-sync-check` shows the failure.
+# EXPIRY: none. This PAT was created without an expiration
+# (docs/plans/2026-12-24-private-repo.md), so it works until it is revoked. If it
+# is revoked, or replaced by one that expires, ArgoCD can no longer fetch either
+# repo: every Application that uses them goes to sync status Unknown with a
+# ComparisonError; running workloads are not affected. `just argocd-sync-check`
+# shows the failure.
 #
 # Rotation:
 #   1. GitHub: Settings > Developer settings > Fine-grained tokens: create a new
-#      token (this repo only, Contents: read-only), or regenerate the old one
-#      (that revokes the old value at once: do steps 2-3 straight away).
+#      token (both repos, ops-microk8s and freshrss, Contents: read-only), or
+#      regenerate the old one (that revokes the old value at once and stops both
+#      repos until step 3 is done: do steps 2-3 straight away). Check on GitHub's
+#      token page that both repos are listed: while ops-microk8s is public,
+#      add-repo and the sync check pass even without access to it.
 #   2. Add it as a new version of argocd-repo-ops-microk8s in GSM.
-#   3. just argocd-add-repo https://github.com/jconlon/ops-microk8s
-#      (a refused token leaves the stored credential unchanged)
-#   4. Hard-refresh one app, then `just argocd-sync-check`.
-#   5. Revoke the old PAT on GitHub, disable the old GSM version, and record the
-#      new expiry date.
+#   3. Run BOTH add-repo commands above: ArgoCD stores a copy of the token per
+#      repo (a refused token leaves the stored credential unchanged).
+#   4. Hard-refresh one app of each repo, then `just argocd-sync-check`.
+#   5. Only then revoke the old PAT on GitHub (a repo still on it stops until its
+#      add-repo is run), disable the old GSM version, and record the expiry date
+#      in the plan file if the new token has one.
+#   If the token may have leaked, revoke it on GitHub FIRST, then do steps 1-4.
+#   Both repos stop syncing until then; running workloads are not affected.
 #
 # BOOTSTRAP FALLBACK, cluster rebuild only (ArgoCD not up yet, so add-repo cannot
 # run). Needs only kubeconfig and the argocd namespace. It does NOT test the
@@ -50,7 +61,8 @@ providers:
 # add-repo already created a Secret for the URL: the Secret names differ, so one
 # repo would get two Secrets. Running add-repo after it is fine (ArgoCD finds the
 # Secret by URL and updates it in place) and is how to validate and rotate the
-# token. The token goes to kubectl on stdin (printf is a bash builtin). The checks
+# token. It covers ops-microk8s only: run the freshrss add-repo command above once
+# ArgoCD is up. The token goes to kubectl on stdin (printf is a bash builtin). The checks
 # for an unset or empty token, and for whitespace in it (the same rule as
 # add-repo), come before the pipeline, because inside it kubectl would still apply
 # a Secret with a bad password:
