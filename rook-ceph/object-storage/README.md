@@ -18,7 +18,6 @@ object-storage/
 ├── ceph-object-store.yaml       # CephObjectStore CRD (EC 2+2 configuration)
 ├── rgw-service.yaml              # ClusterIP service, backend of the s3.verticon.com HTTPRoute
 ├── postgresql-user.yaml          # S3 user for PostgreSQL backups (500GB quota)
-├── app-user.yaml                 # S3 user for application backups (1TB quota)
 └── README.md                     # This file
 ```
 
@@ -89,16 +88,15 @@ kubectl get secret -n rook-ceph -o name | grep rook-ceph-object-user
 | User | Secret |
 |---|---|
 | `postgresql-backup-user` | `rook-ceph-object-user-rook-ceph-rgw-postgresql-backup-user` |
-| `app-backup-user` | `rook-ceph-object-user-rook-ceph-rgw-app-backup-user` |
 
-Never print the keys. To use them outside the cluster, pipe them straight into Google Secret Manager and read them back through teller (example for `app-backup-user`; see the #190 runbook in `docs/plans/2026-12-21-restic-consolidation.md`):
+Never print the keys. To use them outside the cluster, pipe them straight into Google Secret Manager and read them back through teller (replace `<user>` with the `CephObjectStoreUser` name and `<name>` with a short name for the GSM secrets, such as `harbor`):
 
 ```bash
-S=rook-ceph-object-user-rook-ceph-rgw-app-backup-user
+S='rook-ceph-object-user-rook-ceph-rgw-<user>'
 kubectl get secret "$S" -n rook-ceph -o jsonpath='{.data.AccessKey}' | base64 -d \
-  | gcloud secrets create access-key-ceph-app-backup --replication-policy=automatic --data-file=-
+  | gcloud secrets create 'access-key-ceph-<name>' --replication-policy=automatic --data-file=-
 kubectl get secret "$S" -n rook-ceph -o jsonpath='{.data.SecretKey}' | base64 -d \
-  | gcloud secrets create secret-key-ceph-app-backup --replication-policy=automatic --data-file=-
+  | gcloud secrets create 'secret-key-ceph-<name>' --replication-policy=automatic --data-file=-
 ```
 
 The `postgresql-backup-user` keys are already in GSM (`access-key-ceph-lab`, `secret-key-ceph-lab`). In-cluster consumers mount the Secret instead.
