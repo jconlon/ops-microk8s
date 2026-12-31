@@ -270,7 +270,7 @@ just backup-status
 # Run any restic command against the Ceph repository
 # (plain "restic" uses whatever RESTIC_* the shell has)
 just restic snapshots --latest 5
-just restic restore latest --target /tmp/restore --include /home/jconlon/Documents
+just restic restore latest --host mullet --target /tmp/restore --include /home/jconlon/Documents
 
 # Run a backup immediately
 sudo systemctl start restic-backup.service
@@ -278,6 +278,7 @@ sudo systemctl start restic-backup.service
 # Follow backup logs
 sudo journalctl -u restic-backup.service -f
 tail -f /var/log/restic-backup.log</pre>
+<p>Several hosts share this repository, so name the host whenever you use <code>latest</code>: <code>--host mullet</code>, or <code>--host red</code> for red's files (add <code>--path /home/jconlon</code> or <code>--path /home/cindy</code>, because red has one snapshot per home).</p>
 
 <h3>Credentials</h3>
 <p>Teller config: <code>~/dotfiles/restic/restic/.teller-restic-ceph.yml</code> (in the dotfiles repo, not here).
@@ -481,10 +482,10 @@ devbox run -- teller run \
   --config /home/jconlon/dotfiles/restic/restic/.teller-restic-ceph.yml \
   -- restic snapshots
 
-# Search for a specific file across all snapshots
+# Search for a specific file across all of mullet's snapshots
 devbox run -- teller run \
   --config /home/jconlon/dotfiles/restic/restic/.teller-restic-ceph.yml \
-  -- restic find --long /home/jconlon/path/to/file
+  -- restic find --host mullet --long /home/jconlon/path/to/file
 
 # Restore a single file from a snapshot (use snapshot ID from above)
 devbox run -- teller run \
@@ -496,7 +497,7 @@ devbox run -- teller run \
 # Restore entire home directory from latest snapshot
 devbox run -- teller run \
   --config /home/jconlon/dotfiles/restic/restic/.teller-restic-ceph.yml \
-  -- restic restore latest --target /tmp/restore</pre>
+  -- restic restore latest --host mullet --target /tmp/restore</pre>
 
 <h3>PostgreSQL point-in-time recovery (PITR)</h3>
 <p>CNPG supports recovering to a specific timestamp within the 30-day retention window.

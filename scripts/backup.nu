@@ -70,8 +70,8 @@ def "main backup status" [
 #
 # Usage:
 #   ops backup restic snapshots --latest 5
-#   ops backup restic ls latest /home/jconlon/Documents
-#   ops backup restic restore latest --target /tmp/restore --include /home/jconlon/Documents
+#   ops backup restic ls latest --host mullet /home/jconlon/Documents
+#   ops backup restic restore latest --host mullet --target /tmp/restore --include /home/jconlon/Documents
 #
 def --wrapped "main backup restic" [...args: string] {
     ^teller run --config ($RESTIC_TELLER | path expand) -- restic ...$args

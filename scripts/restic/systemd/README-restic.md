@@ -302,6 +302,8 @@ just restic stats --mode restore-size
 just restic snapshots --latest 10
 ```
 
+Several hosts share this repository, so name the host whenever you use `latest` to list or restore files: `--host mullet`, or `--host red` for red's files (add `--path /home/jconlon` or `--path /home/cindy`, because red has one snapshot per home).
+
 ## Testing
 
 Before relying on automation, test each component:
